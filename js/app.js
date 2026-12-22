@@ -1,0 +1,265 @@
+import * as pdfjs from '../lib/pdf.js';
+import { pageText, dropFurniture, findHeading } from './text.js';
+import { findSections } from './sections.js';
+import { sentences, script, BrowserVoice, ClaudeVoice } from './speech.js';
+import { shelf } from './shelf.js';
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('../lib/pdf.worker.js', import.meta.url).href;
+const $ = id => document.getElementById(id);
+const make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const pref = { get(k, d) { try { return JSON.parse(localStorage.getItem('lectern.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('lectern.' + k, JSON.stringify(v)); } catch { } } };
+let toastT; const toast = (m, ms = 6000) => { if (!m) return; $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, ms); };
+
+let books = [], book = null, doc = null, sec = 0;
+let W = [], cur = -1, views = new Map(), texts = new Map(), ready = Promise.resolve(), visit = 0;
+let zoom = pref.get('zoom', 1);
+
+/* ---------- opening PDFs ---------- */
+// the file is read in small pieces as pages need them, so a 500 MB book opens without filling memory
+class Pieces extends pdfjs.PDFDataRangeTransport {
+  constructor(file) { super(file.size, null); this.file = file; }
+  requestDataRange(a, b) { this.file.slice(a, b).arrayBuffer().then(x => this.onDataRange(a, new Uint8Array(x))); }
+}
+async function openPdf(file) {
+  try { return await pdfjs.getDocument({ range: new Pieces(file), length: file.size, rangeChunkSize: 1 << 18, disableAutoFetch: true, disableStream: true, isEvalSupported: false }).promise; }
+  catch (e) { throw new Error(e?.name === 'PasswordException' ? 'This PDF is locked with a password.' : 'This file could not be opened as a PDF.'); }
+}
+async function cover(d) {
+  try {
+    const p = await d.getPage(1), v = p.getViewport({ scale: 1 }), vp = p.getViewport({ scale: 320 / v.width });
+    const c = make('canvas', { width: 320, height: Math.round(vp.height) }), x = c.getContext('2d');
+    await p.render({ canvasContext: x, viewport: vp, background: '#fff' }).promise; return c.toDataURL('image/jpeg', .8);
+  } catch { return ''; }
+}
+
+/* ---------- library ---------- */
+let line = Promise.resolve();
+function addFiles(files) {
+  for (const f of files) {
+    const msg = make('span', { textContent: 'Waiting' }), li = make('li', {}, make('b', { textContent: f.name }), msg);
+    $('jobs').append(li);
+    line = line.then(async () => {
+      let d;
+      try {
+        if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') throw new Error('Lectern reads PDFs only.');
+        if (books.some(b => b.size === f.size && b.file === f.name)) throw new Error('This book is already on your shelf.');
+        msg.textContent = 'Opening'; d = await openPdf(f);
+        const { sections, noText } = await findSections(d, pdfjs.Util, m => msg.textContent = m);
+        msg.textContent = 'Saving';
+        const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: f.name.replace(/\.pdf$/i, '').replace(/_+/g, ' ').trim(), file: f.name, size: f.size, pages: d.numPages, sections, noText, cover: await cover(d), added: Date.now(), s: 0, w: 0, opened: 0 };
+        await shelf.add(b, f); books.push(b); li.remove(); drawLibrary();
+        if (noText) toast(`“${b.title}” is made of scanned pictures with no text, so it can be read on screen but not aloud.`, 9000);
+        if (shelf.temporary) toast('This browser is not letting Lectern save books, so they will be gone when you close the page.', 9000);
+      } catch (e) { li.className = 'bad'; msg.textContent = e.message; setTimeout(() => li.remove(), 15000); }
+      finally { d?.destroy(); }
+    });
+  }
+}
+function drawLibrary() {
+  const byUse = [...books].sort((a, b) => (b.opened || b.added) - (a.opened || a.added)), last = byUse.find(b => b.opened);
+  $('resume').replaceChildren(...last ? [make('div', {}, make('h2', { textContent: last.sections[last.s]?.t || last.title }), make('p', { textContent: last.title })), make('button', { className: 'go', type: 'button', textContent: 'Continue', onclick: () => go(last, last.s) })] : []);
+  $('books').replaceChildren(...!books.length ? [make('div', { className: 'empty' }, make('h2', { textContent: 'Drop a textbook here' }), make('p', { textContent: 'Lectern finds its sections and keeps your place. Large files are fine.' }))]
+    : [make('h2', { textContent: 'Your books' }), make('div', { className: 'shelf' }, ...byUse.map(card))]);
+}
+function card(b) {
+  const pic = make('button', { className: 'cover', type: 'button', onclick: () => go(b, b.s) }); pic.setAttribute('aria-label', 'Open ' + b.title);
+  if (b.cover) pic.append(make('img', { src: b.cover, alt: '' }));
+  const fill = make('i'); fill.style.width = (b.opened ? Math.round((b.s + 1) / b.sections.length * 100) : 0) + '%'; pic.append(fill);
+  const name = make('h3', { textContent: b.title }), acts = make('div', { className: 'acts' });
+  const normal = () => acts.replaceChildren(
+    make('button', { type: 'button', textContent: 'Rename', onclick: () => {
+      const i = make('input', { value: b.title, id: 'rename' }); i.setAttribute('aria-label', 'Book title'); name.replaceWith(i); i.focus(); i.select(); let shut = false;
+      const end = keep => { if (shut) return; shut = true; if (keep && i.value.trim()) { b.title = i.value.trim(); shelf.save(b); } drawLibrary(); };
+      i.onblur = () => end(true); i.onkeydown = e => { if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); };
+    } }),
+    make('button', { type: 'button', textContent: 'Remove', onclick: () => acts.replaceChildren(
+      make('button', { type: 'button', className: 'bad', textContent: 'Remove book', onclick: async () => { await shelf.remove(b.id); books = books.filter(x => x !== b); drawLibrary(); } }),
+      make('button', { type: 'button', textContent: 'Keep', onclick: normal })) }));
+  normal();
+  return make('article', { className: 'book' }, pic, name, make('p', { textContent: `${b.pages} pages, ${b.sections.length} sections` }), acts);
+}
+
+/* ---------- moving around ---------- */
+const go = (b, s) => { const h = `#${b.id}-${s}`; if (location.hash === h) route(); else location.hash = h; };
+async function route() {
+  const m = location.hash.match(/^#([a-z0-9]+)-(\d+)$/), b = m && books.find(x => x.id === m[1]);
+  halt();
+  if (!b) { visit++; doc?.destroy(); doc = book = null; views.clear(); $('pages').replaceChildren(); $('reader').hidden = true; $('library').hidden = false; document.title = 'Lectern'; drawLibrary(); return; }
+  $('library').hidden = true; $('reader').hidden = false;
+  if (book !== b) {
+    doc?.destroy(); doc = null; book = b; texts = new Map(); const v = ++visit;
+    $('play').disabled = true; W = [];
+    $('pages').replaceChildren(make('p', { className: 'wait', textContent: 'Opening the book…' })); $('bookName').textContent = b.title; $('pageOf').textContent = 'of ' + b.pages; $('filter').value = ''; drawToc();
+    try { const f = await shelf.file(b.id); if (!f) throw new Error('The PDF for this book is missing. Remove the book and add it again.'); const d = await openPdf(f); if (v !== visit) return d.destroy(); doc = d; }
+    catch (e) { if (v === visit) { book = null; toast(e.message, 9000); location.hash = '#library'; } return; }
+  }
+  if (!doc) return; // still opening: the newest address is used once it has
+  const s = Math.min(+(location.hash.match(/-(\d+)$/)?.[1] ?? m[2]), b.sections.length - 1);
+  show(s, s === b.s ? b.w : 0);
+}
+function drawToc() {
+  const q = $('filter').value.trim().toLowerCase();
+  $('tocList').replaceChildren(...book.sections.flatMap((s, i) => q && !s.t.toLowerCase().includes(q) ? [] : [make('li', {}, make('a', { href: `#${book.id}-${i}`, className: `l${s.l}${i === sec ? ' on' : ''}` }, make('b', { textContent: s.t, style: 'font-weight:inherit' }), make('span', { textContent: s.p })))]));
+}
+const textOf = async p => { if (p < 1 || p > doc.numPages) return { lines: [] }; if (!texts.has(p)) { const d = doc; texts.set(p, d.getPage(p).then(x => pageText(x, pdfjs.Util)).catch(() => ({ lines: [] }))); } return texts.get(p); };
+
+function show(i, word = 0, page = 0) {
+  const v = ++visit, a = book.sections[i], b = book.sections[i + 1]; sec = i;
+  W = []; cur = -1; views.clear(); watcher.disconnect();
+  Object.assign(book, { s: i, w: word, opened: Date.now() }); shelf.save(book);
+  document.title = a.t + ' · Lectern'; $('secName').textContent = a.t; $('bar').style.width = '0'; $('pageIn').value = page || a.p;
+  for (const id of ['secPrev', 'prev2']) $(id).disabled = i === 0; for (const id of ['secNext', 'next2']) $(id).disabled = !b;
+  document.querySelector('#toc a.on')?.classList.remove('on'); const li = document.querySelector(`#toc a[href="#${book.id}-${i}"]`); li?.classList.add('on'); li?.scrollIntoView({ block: 'nearest' });
+  $('reader').classList.remove('show'); $('status').textContent = book.noText ? 'This book is scanned pictures, so it cannot be read aloud.' : 'Getting the words…'; $('play').disabled = true;
+  ready = load(v, a, b, word, page).catch(e => { if (v === visit) { console.error(e); toast('These pages could not be shown.'); } });
+}
+async function load(v, a, b, word, page) {
+  let last = b ? Math.max(a.p, b.p) : doc.numPages;
+  if (b && b.p > a.p) { const t = await textOf(b.p), body = dropFurniture(t.lines, [await textOf(b.p - 1), await textOf(b.p + 1)]); if (v !== visit) return; if (findHeading(body, b) === 0) last--; }
+  const nums = Array.from({ length: last - a.p + 1 }, (_, k) => a.p + k), first = (await doc.getPage(a.p)).getViewport({ scale: 1 }); if (v !== visit) return;
+  $('pages').replaceChildren(...nums.map(n => { const el = make('div', { className: 'pg' }, make('canvas')); el.dataset.n = n; views.set(n, { el, ratio: first.height / first.width, at: 0 }); return el; }));
+  sizePages(); $('desk').scrollTop = 0; if (page) views.get(page)?.el.scrollIntoView(); views.forEach(x => watcher.observe(x.el));
+  const words = [];
+  for (const n of nums) {
+    const t = await textOf(n); if (v !== visit) return;
+    const near = await Promise.all([n - 2, n - 1, n + 1, n + 2].map(textOf)); if (v !== visit) return;
+    let L = dropFurniture(t.lines, near);
+    const from = n === a.p ? findHeading(L, a) : 0, to = b && n === b.p ? Math.max(findHeading(L, b), n === a.p ? from : 0) : L.length;
+    L = L.slice(from, to);
+    if (n === a.p && !page && !word && L[0] && from) $('desk').scrollTop = views.get(n).el.offsetTop - $('desk').offsetTop + L[0].y * views.get(n).el.clientHeight - 60;
+    L.forEach((l, k) => l.words.forEach((w, j) => {
+      const eol = j === l.words.length - 1, o = L[k + 1]; let stop = false;
+      if (eol && o) {
+        const step = (o.y - l.y) / l.lh, jump = step < 0 || step > 1.9 || Math.abs(o.size - l.size) > l.size * .13;
+        // a sentence that carries on into the next column or page is not cut
+        stop = jump && !(step < 0 || step > 4 ? /^\p{Ll}/u.test(o.words[0].t) : false);
+      }
+      words.push({ ...w, n, eol, stop });
+    }));
+  }
+  W = words; $('play').disabled = !W.length;
+  if (!W.length) { $('status').textContent = 'There is no text to read on these pages.'; return; }
+  idle(); if (word && W[word]) mark(word, true);
+}
+const idle = () => { const min = Math.max(1, Math.round(W.length / 165 / pref.get('rate', 1))); $('status').textContent = `About ${min} minute${min > 1 ? 's' : ''}. Click any word to start there.`; };
+
+/* ---------- drawing pages ---------- */
+function sizePages() {
+  const w = Math.max(240, Math.min(880, $('desk').clientWidth - 40) * zoom);
+  for (const x of views.values()) { x.el.style.width = w + 'px'; x.el.style.height = w * x.ratio + 'px'; }
+}
+const watcher = new IntersectionObserver(es => { for (const e of es) { const x = views.get(+e.target.dataset.n); if (!x) continue; x.near = e.isIntersecting; if (x.near) paint(+e.target.dataset.n); else if (x.at) { x.task?.cancel(); x.el.querySelector('canvas').width = 0; x.at = 0; } } }, { root: $('desk'), rootMargin: '900px 0px' });
+async function paint(n) {
+  const x = views.get(n), d = doc; if (!x || !d) return;
+  const p = await d.getPage(n).catch(() => null); if (!p || views.get(n) !== x || !x.near) return;
+  const v = p.getViewport({ scale: 1 }); if (Math.abs(x.ratio - v.height / v.width) > .001) { x.ratio = v.height / v.width; x.el.style.height = x.el.clientWidth * x.ratio + 'px'; }
+  const scale = Math.min(x.el.clientWidth * Math.min(2.5, devicePixelRatio || 1), 2600) / v.width; if (Math.abs(x.at - scale) < .01) return;
+  x.task?.cancel(); x.at = scale;
+  const vp = p.getViewport({ scale }), c = make('canvas', { width: Math.floor(vp.width), height: Math.floor(vp.height) });
+  x.task = p.render({ canvasContext: c.getContext('2d'), viewport: vp });
+  try { await x.task.promise; if (views.get(n) === x && x.at === scale) x.el.querySelector('canvas').replaceWith(c); } catch { if (x.at === scale) x.at = 0; }
+}
+const redraw = () => { const desk = $('desk'), f = desk.scrollTop / (desk.scrollHeight || 1); sizePages(); desk.scrollTop = f * desk.scrollHeight; views.forEach((x, n) => x.near && paint(n)); };
+let sizeT; new ResizeObserver(() => { clearTimeout(sizeT); sizeT = setTimeout(() => views.size && redraw(), 150); }).observe($('desk'));
+const setZoom = z => { zoom = Math.min(2.5, Math.max(.5, +z.toFixed(2))); pref.set('zoom', zoom); redraw(); };
+
+/* ---------- the highlighted word ---------- */
+const hl = make('div', { className: 'hl' }); let handled = 0, saveT;
+for (const t of ['wheel', 'touchmove', 'pointerdown']) $('desk').addEventListener(t, () => handled = Date.now(), { passive: true });
+function mark(i, jump) {
+  const w = W[i]; if (!w || i === cur && !jump) return; cur = i;
+  const x = views.get(w.n); if (!x) return; if (hl.parentNode !== x.el) x.el.append(hl);
+  Object.assign(hl.style, { left: (w.x - .002) * 100 + '%', top: w.y * 100 + '%', width: (w.w + .004) * 100 + '%', height: w.h * 100 + '%' });
+  $('bar').style.width = (i + 1) / W.length * 100 + '%'; if (document.activeElement !== $('pageIn')) $('pageIn').value = w.n;
+  const desk = $('desk'), r = hl.getBoundingClientRect(), d = desk.getBoundingClientRect();
+  if ((jump || Date.now() - handled > 4000) && (r.top < d.top + d.height * .12 || r.bottom > d.top + d.height * .75)) desk.scrollBy({ top: r.top - d.top - d.height * .3, behavior: jump || matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  clearTimeout(saveT); const b = book, s = sec; saveT = setTimeout(() => { if (b.s === s) { b.w = i; shelf.save(b); } }, 1200);
+}
+$('pages').addEventListener('click', e => {
+  const pg = e.target.closest('.pg'); if (!pg || String(getSelection())) return;
+  const n = +pg.dataset.n, r = pg.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height; let best = -1, d = .04;
+  W.forEach((w, i) => { if (w.n !== n) return; const q = Math.max(w.x - fx, fx - w.x - w.w, 0) + 2 * Math.max(w.y - fy, fy - w.y - w.h, 0); if (q < d) { d = q; best = i; } });
+  if (best < 0) return; if (playing) play(best); else { mark(best); $('status').textContent = 'Press play to start from here.'; }
+});
+
+/* ---------- playing ---------- */
+const browser = new BrowserVoice(); let claude = null, asked = !window.claude?.use, playing = false;
+const engine = () => $('voice').value.startsWith('claude:') ? claude : browser;
+function halt() { if (playing) { playing = false; face(); } claude?.stop(); browser.stop(); }
+function face() { $('playShape').setAttribute('d', playing ? 'M6 4h4.5v16H6zM13.5 4H18v16h-4.5z' : 'M7 4l14 8-14 8z'); $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
+function play(from) {
+  if (!W.length || !engine()) return; halt();
+  const all = sentences(W), k0 = all.findIndex(([, b]) => b >= from), v = visit; if (k0 < 0) return;
+  playing = true; handled = 0; face(); $('status').textContent = 'Reading aloud';
+  engine().start({
+    voice: $('voice').value, rate: +$('rate').value,
+    next: k => { const s = all[k0 + k]; return s ? script(W, k ? s[0] : from, s[1]) : null; },
+    word: i => { if (playing && v === visit) mark(i); },
+    fail: m => { playing = false; face(); $('status').textContent = 'Paused'; toast(m); },
+    done: async () => {
+      playing = false; face();
+      if ($('auto').checked && book?.sections[sec + 1]) { jump(1); await new Promise(r => setTimeout(r, 0)); await ready; if (W.length && $('auto').checked && !playing) play(0); else if (!W.length && $('auto').checked) $('status').textContent = 'This section has no text. Go to the next one to keep reading.'; }
+      else { book.w = 0; shelf.save(book); cur = -1; $('status').textContent = 'End of the section'; }
+    },
+  });
+}
+const toggle = () => { if (playing) { halt(); $('status').textContent = 'Paused'; } else play(Math.max(0, cur)); };
+function hop(d) {
+  if (!W.length) return; const all = sentences(W), i = Math.max(0, cur); let k = all.findIndex(([, b]) => b >= i);
+  k = d < 0 && i - all[k][0] > 3 ? k : k + d; const t = all[Math.min(all.length - 1, Math.max(0, k))][0]; if (playing) play(t); else mark(t, true);
+}
+const jump = d => { const i = sec + d; if (book?.sections[i]) go(book, i); };
+
+/* ---------- voices ---------- */
+const NICE = /natural|online|premium|enhanced|neural|siri/i;
+function fillVoices() {
+  const vs = window.speechSynthesis?.getVoices() || [], en = vs.filter(v => /^en/i.test(v.lang)), nice = en.filter(v => NICE.test(v.name)), plain = en.filter(v => !NICE.test(v.name)), other = vs.filter(v => !/^en/i.test(v.lang));
+  const group = (label, list) => list.length ? [make('optgroup', { label }, ...list.map(([value, textContent]) => make('option', { value, textContent })))] : [];
+  const row = v => [v.voiceURI, v.name.replace(/^(?:Microsoft|Google) /, '').replace(/ Online \(Natural\)| - English.*$/g, '') + ' (' + v.lang + ')'];
+  $('voice').replaceChildren(...group('Claude voices', claude ? ['buttery', 'airy', 'glassy', 'rounded'].map(n => ['claude:' + n, 'Claude, ' + n]) : []), ...group('Natural voices', nice.map(row)), ...group(nice.length || claude ? 'Basic voices' : 'Voices', plain.map(row)), ...group('Other languages', other.map(row)));
+  if (!$('voice').options.length) $('voice').append(make('option', { value: '', textContent: asked ? 'Browser voice' : 'Finding voices…' }));
+  const has = v => v && [...$('voice').options].some(o => o.value === v), want = pref.get('voice', '');
+  $('voice').value = has(want) ? want : claude ? 'claude:buttery' : (nice.find(v => /en-US/i.test(v.lang)) || nice[0] || plain.find(v => v.default) || plain[0])?.voiceURI ?? $('voice').options[0].value;
+  $('where').textContent = (window.claude?.use ? '' : nice.length ? '' : 'For more natural voices, open Lectern in Microsoft Edge. ') + 'Your PDFs stay in this browser and are not uploaded. Clearing this site’s data removes them, so keep your own copies.';
+}
+fillVoices(); window.speechSynthesis?.addEventListener?.('voiceschanged', () => { if (!playing) fillVoices(); });
+if (!asked) Promise.resolve(window.claude.use('tts')).catch(() => null).then(t => { asked = true; if (t) claude = new ClaudeVoice(t); if (!playing) fillVoices(); });
+$('voice').onchange = e => { const was = playing, at = Math.max(0, cur); halt(); pref.set('voice', e.target.value); if (was) play(at); };
+$('hear').onclick = () => {
+  halt(); $('status').textContent = 'Trying the voice';
+  const S = 'This is how your textbook will sound.'.split(' ').map(t => ({ t })); const end = () => { if (W.length) idle(); else $('status').textContent = ''; };
+  engine()?.start({ voice: $('voice').value, rate: +$('rate').value, next: k => k ? null : script(S, 0, S.length - 1), word() { }, done: end, fail: m => { end(); toast(m); } });
+};
+for (const r of [.75, .9, 1, 1.1, 1.25, 1.5, 1.75, 2]) $('rate').append(make('option', { value: r, textContent: r + '×' }));
+$('rate').value = pref.get('rate', 1); $('rate').onchange = e => { pref.set('rate', +e.target.value); if (+e.target.value > 1.5 && engine() === claude) toast('Claude voices go up to 1.5×.'); if (playing) play(cur); else if (W.length) idle(); };
+$('auto').checked = pref.get('auto', true); $('auto').onchange = e => pref.set('auto', e.target.checked);
+
+/* ---------- buttons and keys ---------- */
+$('play').onclick = toggle; $('back').onclick = () => hop(-1); $('fwd').onclick = () => hop(1);
+for (const [id, d] of [['secPrev', -1], ['prev2', -1], ['secNext', 1], ['next2', 1]]) $(id).onclick = () => jump(d);
+$('zIn').onclick = () => setZoom(zoom * 1.15); $('zOut').onclick = () => setZoom(zoom / 1.15);
+const tone = t => { document.documentElement.dataset.tone = t; $('tone').value = t; }; tone(pref.get('tone', '')); $('tone').onchange = e => { tone(e.target.value); pref.set('tone', e.target.value); };
+const small = () => matchMedia('(max-width:820px)').matches; $('reader').classList.toggle('wide', pref.get('wide', false));
+const tocState = () => $('tocBtn').setAttribute('aria-expanded', small() ? $('reader').classList.contains('show') : !$('reader').classList.contains('wide')); tocState();
+$('tocBtn').onclick = () => { if (small()) $('reader').classList.toggle('show'); else pref.set('wide', $('reader').classList.toggle('wide')); tocState(); };
+$('filter').oninput = drawToc;
+$('pageIn').onchange = e => {
+  const p = parseInt(e.target.value, 10); if (!book || !doc || !(p >= 1 && p <= doc.numPages)) { e.target.value = W[cur]?.n || book?.sections[sec].p; return; }
+  e.target.blur(); if (views.has(p)) { handled = Date.now(); views.get(p).el.scrollIntoView(); return; }
+  let i = 0; book.sections.forEach((s, k) => { if (s.p <= p) i = k; }); halt(); history.replaceState(null, '', `#${book.id}-${i}`); show(i, 0, p);
+};
+$('add').onclick = () => $('file').click(); $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('drag'); } });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); if (e.dataTransfer?.files.length) { if (book) location.hash = '#library'; addFiles([...e.dataTransfer.files]); } });
+addEventListener('keydown', e => {
+  if (!book || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  const f = { ' ': e.target.tagName === 'BUTTON' ? null : toggle, ArrowLeft: () => hop(-1), ArrowRight: () => hop(1), '[': () => jump(-1), ']': () => jump(1) }[e.key]; if (f) { e.preventDefault(); f(); }
+});
+addEventListener('pagehide', halt); addEventListener('hashchange', route);
+
+/* the moving highlight on the front page */
+{ const box = $('demo'), ws = box.textContent.split(' ').map(t => make('span', { textContent: t })); box.replaceChildren(...ws.flatMap(s => [s, ' '])); let i = 4; ws[i].className = 'on';
+  if (!matchMedia('(prefers-reduced-motion:reduce)').matches) setInterval(() => { if ($('library').hidden) return; ws[i].className = ''; i = (i + 1) % ws.length; ws[i].className = 'on'; }, 330); }
+
+books = await shelf.list(); route();

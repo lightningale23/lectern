@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lectern</title>
+<meta name="claude:search" content="A PDF textbook reader that reads aloud. You add PDFs, open a section from the book's contents, and see the real pages while a voice reads and each word is highlighted as it is spoken. It keeps your place in every book. Red cloth-coloured header, white pages and a player bar along the bottom. Also known as a read-aloud or text-to-speech PDF app.">
+<meta name="description" content="Reads PDF textbooks aloud and highlights each word on the real page. Books stay in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b01e2e'/%3E%3Cpath d='M7 10h18M7 16h11M7 22h15' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M17 16h8' stroke='%23eaff4d' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="library">
+  <header class="band">
+    <div class="in">
+      <div>
+        <h1>Lectern</h1>
+        <p>Your textbooks, read aloud on their own pages.</p>
+        <button class="big" id="add" type="button">Add a PDF</button>
+        <input type="file" id="file" accept=".pdf,application/pdf" multiple hidden>
+      </div>
+      <div class="sheet" aria-hidden="true"><b>1.1 How sound travels</b><p id="demo">A vibrating string pushes on the air beside it. That air pushes on the air beyond, and the push moves outward as a wave.</p></div>
+    </div>
+  </header>
+  <main class="in">
+    <ul id="jobs"></ul>
+    <section id="resume"></section>
+    <section id="books"></section>
+    <p class="fine" id="where"></p>
+  </main>
+</div>
+
+<div id="reader" hidden>
+  <header class="top">
+    <a href="#library" class="t" id="home">Library</a>
+    <button class="t" id="tocBtn" type="button" aria-expanded="true" aria-controls="toc">Contents</button>
+    <div class="where"><b id="secName"></b><span id="bookName"></span></div>
+    <label class="pageno"><span>Page</span> <input id="pageIn" inputmode="numeric" autocomplete="off" aria-label="Go to page"> <span id="pageOf"></span></label>
+    <button class="t sq" id="zOut" type="button" aria-label="Zoom out">−</button>
+    <button class="t sq" id="zIn" type="button" aria-label="Zoom in">+</button>
+    <select id="tone" aria-label="Page colour"><option value="">White page</option><option value="warm">Warm page</option><option value="dark">Dark page</option></select>
+  </header>
+  <nav id="toc" aria-label="Contents"><input id="filter" type="search" placeholder="Find a section" aria-label="Find a section"><ol id="tocList"></ol></nav>
+  <main id="desk"><div id="pages"></div><div class="turn"><button id="prev2" type="button">Previous section</button><button id="next2" type="button">Next section</button></div></main>
+  <footer class="player">
+    <i id="bar"></i>
+    <div class="keys">
+      <button id="secPrev" type="button" aria-label="Previous section" title="Previous section ( [ )"><svg viewBox="0 0 24 24"><path d="M5 5h2.5v14H5zM20 5v14L9 12z"/></svg></button>
+      <button id="back" type="button" aria-label="Back one sentence" title="Back one sentence (left arrow)"><svg viewBox="0 0 24 24"><path d="M12 6v12l-9-6zM21 6v12l-9-6z"/></svg></button>
+      <button id="play" type="button" disabled aria-label="Play" title="Play or pause (space)"><svg viewBox="0 0 24 24"><path id="playShape" d="M7 4l14 8-14 8z"/></svg></button>
+      <button id="fwd" type="button" aria-label="Forward one sentence" title="Forward one sentence (right arrow)"><svg viewBox="0 0 24 24"><path d="M12 6v12l9-6zM3 6v12l9-6z"/></svg></button>
+      <button id="secNext" type="button" aria-label="Next section" title="Next section ( ] )"><svg viewBox="0 0 24 24"><path d="M16.5 5H19v14h-2.5zM4 5v14l11-7z"/></svg></button>
+    </div>
+    <p id="status" role="status"></p>
+    <div class="opts">
+      <select id="voice" aria-label="Voice"></select>
+      <button id="hear" type="button">Hear it</button>
+      <select id="rate" aria-label="Speed"></select>
+      <label><input type="checkbox" id="auto"> Keep going</label>
+    </div>
+  </footer>
+</div>
+<div id="toast" role="alert" hidden></div>
+<noscript>Lectern needs JavaScript to read PDFs.</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
