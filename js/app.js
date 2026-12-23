@@ -1,8 +1,11 @@
 import * as pdfjs from '../lib/pdf.js';
 import { pageText, dropFurniture, findHeading } from './text.js';
-import { findSections } from './sections.js';
+import { findSections, addQuestionSections } from './sections.js';
 import { sentences, script, BrowserVoice, ClaudeVoice } from './speech.js';
 import { shelf } from './shelf.js';
+import { sharpen } from './sharpen.js';
+import { notesTool } from './notes.js';
+import { cloud, keyOf } from './cloud.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('../lib/pdf.worker.js', import.meta.url).href;
 const $ = id => document.getElementById(id);
@@ -12,6 +15,7 @@ let toastT; const toast = (m, ms = 6000) => { if (!m) return; $('toast').textCon
 
 let books = [], book = null, doc = null, sec = 0;
 let W = [], cur = -1, views = new Map(), texts = new Map(), ready = Promise.resolve(), visit = 0;
+const save = b => { cloud.push(b); return b.away ? Promise.resolve() : shelf.save(b); };
 let zoom = pref.get('zoom', 1);
 
 /* ---------- opening PDFs ---------- */
@@ -21,7 +25,7 @@ class Pieces extends pdfjs.PDFDataRangeTransport {
   requestDataRange(a, b) { this.file.slice(a, b).arrayBuffer().then(x => this.onDataRange(a, new Uint8Array(x))); }
 }
 async function openPdf(file) {
-  try { return await pdfjs.getDocument({ range: new Pieces(file), length: file.size, rangeChunkSize: 1 << 18, disableAutoFetch: true, disableStream: true, isEvalSupported: false }).promise; }
+  try { return await pdfjs.getDocument({ range: new Pieces(file), length: file.size, rangeChunkSize: 1 << 18, disableAutoFetch: true, disableStream: true, isEvalSupported: false, fontExtraProperties: true }).promise; }
   catch (e) { throw new Error(e?.name === 'PasswordException' ? 'This PDF is locked with a password.' : 'This file could not be opened as a PDF.'); }
 }
 async function cover(d) {
@@ -42,12 +46,15 @@ function addFiles(files) {
       let d;
       try {
         if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') throw new Error('Lectern reads PDFs only.');
-        if (books.some(b => b.size === f.size && b.file === f.name)) throw new Error('This book is already on your shelf.');
+        const away = books.find(b => b.away && b.size === f.size);
+        if (books.some(b => !b.away && b.size === f.size && b.file === f.name)) throw new Error('This book is already on your shelf.');
         msg.textContent = 'Opening'; d = await openPdf(f);
+        if (away && away.pages === d.numPages) { // this book is already known from another device
+          const { away: _, ...b } = away; b.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await shelf.add(b, f); books.splice(books.indexOf(away), 1, b); li.remove(); drawLibrary(); toast('Your place and notes are back.'); cloud.upload(); return; }
         const { sections, noText } = await findSections(d, pdfjs.Util, m => msg.textContent = m);
         msg.textContent = 'Saving';
-        const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: f.name.replace(/\.pdf$/i, '').replace(/_+/g, ' ').trim(), file: f.name, size: f.size, pages: d.numPages, sections, noText, cover: await cover(d), added: Date.now(), s: 0, w: 0, opened: 0 };
-        await shelf.add(b, f); books.push(b); li.remove(); drawLibrary();
+        const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: f.name.replace(/\.pdf$/i, '').replace(/_+/g, ' ').trim(), file: f.name, size: f.size, pages: d.numPages, sections, noText, cover: await cover(d), added: Date.now(), s: 0, w: 0, opened: 0, v: 2 };
+        await shelf.add(b, f); books.push(b); li.remove(); drawLibrary(); cloud.push(b, 0); cloud.upload();
         if (noText) toast(`“${b.title}” is made of scanned pictures with no text, so it can be read on screen but not aloud.`, 9000);
         if (shelf.temporary) toast('This browser is not letting Lectern save books, so they will be gone when you close the page.', 9000);
       } catch (e) { li.className = 'bad'; msg.textContent = e.message; setTimeout(() => li.remove(), 15000); }
@@ -71,34 +78,37 @@ function card(b) {
   const normal = () => acts.replaceChildren(
     make('button', { type: 'button', textContent: 'Rename', onclick: () => {
       const i = make('input', { value: b.title, id: 'rename' }); i.setAttribute('aria-label', 'Book title'); name.replaceWith(i); i.focus(); i.select(); let shut = false;
-      const end = keep => { if (shut) return; shut = true; if (keep && i.value.trim()) { b.title = i.value.trim(); shelf.save(b); } drawLibrary(); };
+      const end = keep => { if (shut) return; shut = true; if (keep && i.value.trim()) { b.title = i.value.trim(); b.named = Date.now(); save(b); } drawLibrary(); };
       i.onblur = () => end(true); i.onkeydown = e => { if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); };
     } }),
     make('button', { type: 'button', textContent: 'Remove', onclick: () => acts.replaceChildren(
-      make('button', { type: 'button', className: 'bad', textContent: 'Remove book', onclick: async () => { await shelf.remove(b.id); books = books.filter(x => x !== b); drawLibrary(); } }),
+      make('button', { type: 'button', className: 'bad', textContent: 'Remove book', onclick: async () => { if (!b.away) await shelf.remove(b.id); books.splice(books.indexOf(b), 1); drawLibrary(); cloud.drop(b); } }),
       make('button', { type: 'button', textContent: 'Keep', onclick: normal })) }));
-  normal();
-  return make('article', { className: 'book' }, pic, name, make('p', { textContent: `${b.sections.length} sections, ${b.pages} pages${b.noText ? ', not readable aloud' : ''}` }), acts);
+  const state = cloud.state(b);
+  const more = cloud.files && !b.away && !b.parts ? [make('button', { type: 'button', textContent: b.stay || b.tooBig || b.failed ? 'Sync PDF' : 'Keep PDF here', onclick: () => { b.stay = !(b.stay || b.tooBig || b.failed); b.tooBig = b.failed = false; save(b); drawLibrary(); cloud.upload(); } })] : [];
+  normal(); acts.append(...more);
+  return make('article', { className: 'book' }, pic, name, make('p', { textContent: `${b.sections.length} sections, ${b.pages} pages${b.noText ? ', not readable aloud' : ''}` }), ...state ? [make('p', { textContent: state })] : [], acts);
 }
 
 /* ---------- moving around ---------- */
 const go = (b, s) => { const h = `#${b.id}-${s}`; if (location.hash === h) route(); else location.hash = h; };
 async function route() {
   const m = location.hash.match(/^#([a-z0-9]+)-(\d+)$/), b = m && books.find(x => x.id === m[1]);
-  halt();
+  halt(); inkless();
   if (!b) { visit++; doc?.destroy(); doc = book = null; views.clear(); $('pages').replaceChildren(); $('reader').hidden = true; $('library').hidden = false; document.title = 'Lectern'; drawLibrary(); return; }
   $('library').hidden = true; $('reader').hidden = false;
   if (book !== b) {
     doc?.destroy(); doc = null; book = b; texts = new Map(); const v = ++visit;
     $('play').disabled = true; W = [];
     $('pages').replaceChildren(make('p', { className: 'wait', textContent: 'Opening the book…' })); $('bookName').textContent = b.title; $('pageOf').textContent = 'of ' + b.pages; $('secName').textContent = $('chapName').textContent = $('mins').textContent = $('nth').textContent = ''; $('filter').value = ''; drawToc();
-    try { const f = await shelf.file(b.id); if (!f) throw new Error('The PDF for this book is missing. Remove the book and add it again.'); const d = await openPdf(f); if (v !== visit) return d.destroy(); doc = d; }
+    try { const f = b.away ? null : await shelf.file(b.id); if (!f && !b.parts) throw new Error(b.away ? 'This book came from another device. Add its PDF here once and your place comes back.' : 'The PDF for this book is missing. Remove the book and add it again.'); const d = f ? await openPdf(f) : cloud.open(b, openPdf); if (v !== visit) return d.destroy(); doc = d; }
     catch (e) { if (v === visit) { book = null; toast(e.message, 9000); location.hash = '#library'; } return; }
   }
   if (!doc) return; // still opening: the newest address is used once it has
   const s = Math.min(+(location.hash.match(/-(\d+)$/)?.[1] ?? m[2]), b.sections.length - 1);
   show(s, s === b.s ? b.w : 0);
 }
+const inkless = () => { if (book) notes.leave(); };
 // "12.1 Title" is shown with its number in a column of its own
 const split = t => { const m = t.match(/^(\d{1,2}\s?[.\-–]\s?\d{1,2})[\s:.]+(.+)$/); return m ? [m[1], m[2]] : ['', t]; };
 const chapter = i => { const s = book.sections; if (!s[i].l) return ''; while (i > 0 && s[i].l) i--; return s[i].l ? '' : s[i].t; };
@@ -106,16 +116,16 @@ function drawToc() {
   const q = $('filter').value.trim().toLowerCase(), all = book.sections; $('tocCount').textContent = all.length + ' sections';
   $('tocList').replaceChildren(...all.flatMap((s, i) => {
     if (q && !s.t.toLowerCase().includes(q)) return [];
-    const [n, t] = split(s.t), kind = !s.l && all[i + 1]?.l ? 'chap' : s.l > 1 ? 'deep' : '';
+    const [n, t] = s.q ? ['?', s.t] : split(s.t), kind = s.q ? 'ask' : !s.l && all[i + 1]?.l ? 'chap' : s.l > 1 ? 'deep' : '';
     return [make('li', {}, make('a', { href: `#${book.id}-${i}`, className: kind + (i === sec ? ' on' : '') }, ...n ? [make('span', { textContent: n })] : [], t))];
   }));
 }
-const textOf = async p => { if (p < 1 || p > doc.numPages) return { lines: [] }; if (!texts.has(p)) { const d = doc; texts.set(p, d.getPage(p).then(x => pageText(x, pdfjs.Util)).catch(() => ({ lines: [] }))); } return texts.get(p); };
+const textOf = async p => { if (p < 1 || p > doc.numPages) return { lines: [] }; if (!texts.has(p)) { const d = doc; texts.set(p, d.getPage(p).then(x => pageText(x, pdfjs.Util, true)).catch(() => ({ lines: [] }))); } return texts.get(p); };
 
 function show(i, word = 0, page = 0) {
   const v = ++visit, a = book.sections[i], b = book.sections[i + 1]; sec = i;
   W = []; cur = -1; views.clear(); watcher.disconnect();
-  Object.assign(book, { s: i, w: word, opened: Date.now() }); shelf.save(book);
+  Object.assign(book, { s: i, w: word, opened: Date.now() }); save(book);
   document.title = a.t + ' · Lectern'; $('secName').textContent = $('nowName').textContent = a.t; $('chapName').textContent = chapter(i); $('mins').textContent = ''; $('nth').textContent = `${i + 1} of ${book.sections.length}`; $('bar').style.width = '0'; $('pageIn').value = page || a.p;
   for (const id of ['secPrev', 'prev2']) $(id).disabled = i === 0; for (const id of ['secNext', 'next2']) $(id).disabled = !b;
   document.querySelector('#toc a.on')?.classList.remove('on'); const li = document.querySelector(`#toc a[href="#${book.id}-${i}"]`); li?.classList.add('on'); li?.scrollIntoView({ block: 'nearest' });
@@ -134,19 +144,21 @@ async function load(v, a, b, word, page) {
     const near = await Promise.all([n - 2, n - 1, n + 1, n + 2].map(textOf)); if (v !== visit) return;
     let L = dropFurniture(t.lines, near);
     const from = n === a.p ? findHeading(L, a) : 0, to = b && n === b.p ? Math.max(findHeading(L, b), n === a.p ? from : 0) : L.length;
-    L = L.slice(from, to);
+    const all = L; L = L.slice(from, to);
     if (n === a.p && !page && !word && L[0] && from) $('desk').scrollTop = views.get(n).el.offsetTop + L[0].y * views.get(n).el.clientHeight - 60;
     L.forEach((l, k) => l.words.forEach((w, j) => {
       const eol = j === l.words.length - 1, o = L[k + 1]; let stop = false;
+      if (eol && o && /^\d{1,3}\.$/.test(o.words[0].t)) stop = true; // the next numbered question
       if (eol && o) {
         const step = (o.y - l.y) / l.lh, jump = step < 0 || step > 1.9 || Math.abs(o.size - l.size) > l.size * .13;
         // a sentence that carries on into the next column or page is not cut
-        stop = jump && !(step < 0 || step > 4 ? /^\p{Ll}/u.test(o.words[0].t) : false);
+        stop ||= jump && !(step < 0 || step > 4 ? /^\p{Ll}/u.test(o.words[0].t) : false);
       }
       words.push({ ...w, n, eol, stop });
     }));
+    veil(n, all, from, to);
   }
-  W = words; $('play').disabled = !W.length;
+  W = words; notes.draw(); $('play').disabled = !W.length;
   if (!W.length) { $('status').textContent = 'There is no text to read on these pages.'; toast(book.noText ? 'This book is scanned pictures, so it can’t be read aloud.' : 'There is no text to read on these pages.', 4000); return; }
   idle(); if (word && W[word]) mark(word, true);
 }
@@ -168,7 +180,18 @@ async function paint(n) {
   x.task?.cancel(); x.at = scale;
   const vp = p.getViewport({ scale }), c = make('canvas', { width: Math.floor(vp.width), height: Math.floor(vp.height) });
   x.task = p.render({ canvasContext: c.getContext('2d'), viewport: vp });
-  try { await x.task.promise; if (views.get(n) === x && x.at === scale) x.el.querySelector('canvas').replaceWith(c); } catch { if (x.at === scale) x.at = 0; }
+  const mine = () => views.get(n) === x && x.at === scale;
+  try { await x.task.promise; if (!mine()) return; x.el.querySelector('canvas').replaceWith(c); if ($('sharp').checked) await sharpen(p, c, mine); } catch { if (x.at === scale) x.at = 0; }
+}
+/* the parts of a page that belong to the sections before and after are whitened, column by column */
+function veil(n, L, from, to) {
+  if (!from && to >= L.length) return; const el = views.get(n)?.el; if (!el) return;
+  const side = l => l.x1 < .53 ? 1 : l.x0 > .47 ? 2 : 0, two = [1, 2].every(s => L.filter(l => side(l) === s).length > 3);
+  for (const c of two ? [1, 2] : [0]) {
+    const mine = l => !two || !side(l) || side(l) === c, has = (a, b) => L.slice(a, b).filter(mine), inn = has(from, to), before = has(0, from), after = has(to), add = (a, b) => { if (b - a > .006) { const v = make('i', { className: 'veil' }); Object.assign(v.style, { left: c === 2 ? '50%' : 0, right: c === 1 ? '50%' : 0, top: a * 100 + '%', height: (b - a) * 100 + '%' }); el.append(v); } };
+    if (!inn.length) { if (before.length || after.length) add(0, 1); continue; }
+    if (before.length) add(0, Math.min(...inn.map(l => l.y)) - .004); if (after.length) add(Math.max(...inn.map(l => l.end)) + .004, 1);
+  }
 }
 const redraw = () => { const desk = $('desk'), f = desk.scrollTop / (desk.scrollHeight || 1); sizePages(); desk.scrollTop = f * desk.scrollHeight; views.forEach((x, n) => x.near && paint(n)); };
 let sizeT; new ResizeObserver(() => { clearTimeout(sizeT); sizeT = setTimeout(() => views.size && redraw(), 150); }).observe($('desk'));
@@ -184,17 +207,21 @@ function mark(i, jump) {
   $('bar').style.width = (i + 1) / W.length * 100 + '%'; if (document.activeElement !== $('pageIn')) $('pageIn').value = w.n;
   const desk = $('desk'), r = hl.getBoundingClientRect(), d = desk.getBoundingClientRect();
   if ((jump || Date.now() - handled > 4000) && (r.top < d.top + d.height * .12 || r.bottom > d.top + d.height * .75)) desk.scrollBy({ top: r.top - d.top - d.height * .3, behavior: jump || matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
-  clearTimeout(saveT); const b = book, s = sec; saveT = setTimeout(() => { if (b.s === s) { b.w = i; shelf.save(b); } }, 1200);
+  clearTimeout(saveT); const b = book, s = sec; saveT = setTimeout(() => { if (b.s === s) { b.w = i; save(b); } }, 1200);
+}
+function wordAt(cx, cy) {
+  const pg = document.elementsFromPoint(cx, cy).find(x => x.classList.contains('pg')); if (!pg) return -1;
+  const n = +pg.dataset.n, r = pg.getBoundingClientRect(), fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height; let best = -1, d = .04;
+  W.forEach((w, i) => { if (w.n !== n) return; const q = Math.max(w.x - fx, fx - w.x - w.w, 0) + 2 * Math.max(w.y - fy, fy - w.y - w.h, 0); if (q < d) { d = q; best = i; } });
+  return best;
 }
 $('pages').addEventListener('click', e => {
-  const pg = e.target.closest('.pg'); if (!pg || String(getSelection())) return;
-  const n = +pg.dataset.n, r = pg.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height; let best = -1, d = .04;
-  W.forEach((w, i) => { if (w.n !== n) return; const q = Math.max(w.x - fx, fx - w.x - w.w, 0) + 2 * Math.max(w.y - fy, fy - w.y - w.h, 0); if (q < d) { d = q; best = i; } });
+  if (notes.on || e.target.closest('.pin') || String(getSelection())) return; const best = wordAt(e.clientX, e.clientY);
   if (best < 0) return; if (playing) play(best); else { mark(best); $('status').textContent = 'Press play to start from here.'; }
 });
 
 /* ---------- playing ---------- */
-const browser = new BrowserVoice(); let claude = null, asked = !window.claude?.use, playing = false;
+const browser = new BrowserVoice(); let claude = null, asked = !window.claude?.use, nope = '', talking = '', playing = false;
 const engine = () => $('voice').value.startsWith('claude:') ? claude : browser;
 function halt() { if (playing) { playing = false; face(); } claude?.stop(); browser.stop(); }
 function face() { $('playShape').setAttribute('d', playing ? 'M6 4h4.5v16H6zM13.5 4H18v16h-4.5z' : 'M7 4l14 8-14 8z'); $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
@@ -210,7 +237,7 @@ function play(from) {
     done: async () => {
       playing = false; face();
       if ($('auto').checked && book?.sections[sec + 1]) { jump(1); await new Promise(r => setTimeout(r, 0)); await ready; if (W.length && $('auto').checked && !playing) play(0); else if (!W.length && $('auto').checked) $('status').textContent = 'This section has no text. Go to the next one to keep reading.'; }
-      else { book.w = 0; shelf.save(book); cur = -1; $('status').textContent = 'End of the section'; }
+      else { book.w = 0; save(book); cur = -1; $('status').textContent = 'End of the section'; }
     },
   });
 }
@@ -219,6 +246,11 @@ function hop(d) {
   if (!W.length) return; const all = sentences(W), i = Math.max(0, cur); let k = all.findIndex(([, b]) => b >= i);
   k = d < 0 && i - all[k][0] > 3 ? k : k + d; const t = all[Math.min(all.length - 1, Math.max(0, k))][0]; if (playing) play(t); else mark(t, true);
 }
+const showPage = (p, y = 0) => {
+  if (!views.has(p)) { let i = 0; book.sections.forEach((s, k) => { if (s.p <= p) i = k; }); halt(); history.replaceState(null, '', `#${book.id}-${i}`); show(i, 0, p); }
+  handled = Date.now(); setTimeout(() => { reveal(p); if (y) $('desk').scrollTop += y * (views.get(p)?.el.clientHeight || 0) - 80; }, 60);
+};
+const notes = notesTool({ $, make, pref, toast, wordAt, words: () => W, book: () => book, view: n => views.get(n)?.el, save: () => save(book), jumpTo: showPage });
 const jump = d => { const i = sec + d; if (book?.sections[i]) go(book, i); };
 
 /* ---------- voices ---------- */
@@ -231,15 +263,19 @@ function fillVoices() {
   if (!$('voice').options.length) $('voice').append(make('option', { value: '', textContent: asked ? 'Browser voice' : 'Finding voices…' }));
   const has = v => v && [...$('voice').options].some(o => o.value === v), want = pref.get('voice', '');
   $('voice').value = has(want) ? want : claude ? 'claude:buttery' : (nice.find(v => /en-US/i.test(v.lang)) || nice[0] || plain.find(v => v.default) || plain[0])?.voiceURI ?? $('voice').options[0].value;
-  $('where').textContent = (window.claude?.use ? '' : nice.length ? '' : 'For more natural voices, open Lectern in Microsoft Edge. ') + 'Your PDFs stay in this browser and are not uploaded. Clearing this site’s data removes them, so keep your own copies.';
+  $('voice2').replaceChildren(...[...$('voice').children].map(x => x.cloneNode(true))); $('voice2').value = $('voice').value;
+  const inside = !!window.claude?.use; $('inClaude').hidden = inside;
+  $('voiceNote').textContent = talking || (claude ? 'Claude voices are ready.' : inside ? asked ? 'Claude did not offer its voices to this page. Reload to ask again.' + (nope ? ` (${nope})` : '') : 'Asking Claude for its voices. This can take a minute.' : 'Claude voices only work in the copy of Lectern inside Claude.' + (nice.length ? '' : ' For natural voices here, use Microsoft Edge.'));
+  $('where').textContent = cloud.files ? 'Your books, place and notes are saved to your Claude account and open on your other devices. Keep your own copies of the PDFs too.' : 'Your PDFs stay in this browser and are not uploaded. Clearing this site’s data removes them, so keep your own copies.';
 }
 fillVoices(); window.speechSynthesis?.addEventListener?.('voiceschanged', () => { if (!playing) fillVoices(); });
-if (!asked) Promise.resolve(window.claude.use('tts')).catch(() => null).then(t => { asked = true; if (t) claude = new ClaudeVoice(t); if (!playing) fillVoices(); });
-$('voice').onchange = e => { const was = playing, at = Math.max(0, cur); halt(); pref.set('voice', e.target.value); if (was) play(at); };
-$('hear').onclick = () => {
-  halt(); $('status').textContent = 'Trying the voice';
-  const S = 'This is how your textbook will sound.'.split(' ').map(t => ({ t })); const end = () => { if (W.length) idle(); else $('status').textContent = ''; };
-  engine()?.start({ voice: $('voice').value, rate: +$('rate').value, next: k => k ? null : script(S, 0, S.length - 1), word() { }, done: end, fail: m => { end(); toast(m); } });
+if (!asked) Promise.resolve(window.claude.use('tts')).catch(e => { nope = e?.code || e?.message || 'error'; return null; }).then(t => { asked = true; if (t) try { claude = new ClaudeVoice(t); } catch (e) { nope = e.message; } if (!playing) fillVoices(); });
+$('voice').onchange = e => { const was = playing, at = Math.max(0, cur); halt(); $('voice2').value = e.target.value; pref.set('voice', e.target.value); if (was) play(at); };
+$('voice2').onchange = e => { $('voice').value = e.target.value; $('voice').onchange(e); };
+$('hear').onclick = $('hear2').onclick = () => {
+  halt(); talking = 'Speaking now…'; fillVoices(); $('status').textContent = 'Trying the voice';
+  const S = 'This is how your textbook will sound.'.split(' ').map(t => ({ t })); const end = (m = 'That was the voice you picked.') => { talking = m; fillVoices(); talking = ''; if (W.length) idle(); else $('status').textContent = ''; };
+  engine()?.start({ voice: $('voice').value, rate: +$('rate').value, next: k => k ? null : script(S, 0, S.length - 1), word() { }, done: () => end(), fail: m => { end(m || 'It stopped.'); toast(m); } });
 };
 for (const r of [.75, .9, 1, 1.1, 1.25, 1.5, 1.75, 2]) $('rate').append(make('option', { value: r, textContent: r + '×' }));
 $('rate').value = pref.get('rate', 1); $('rate').onchange = e => { pref.set('rate', +e.target.value); if (+e.target.value > 1.5 && engine() === claude) toast('Claude voices go up to 1.5×.'); if (playing) play(cur); else if (W.length) idle(); };
@@ -262,15 +298,31 @@ $('pageIn').onchange = e => {
   e.target.blur(); if (views.has(p)) { handled = Date.now(); reveal(p); return; }
   let i = 0; book.sections.forEach((s, k) => { if (s.p <= p) i = k; }); halt(); history.replaceState(null, '', `#${book.id}-${i}`); show(i, 0, p);
 };
+const tick = (id, key, d, f) => { $(id).checked = pref.get(key, d); f($(id).checked); $(id).onchange = e => { pref.set(key, e.target.checked); f(e.target.checked); }; };
+tick('fade', 'fade', true, v => document.body.classList.toggle('nofade', !v)); tick('sharp', 'sharp', true, () => { views.forEach((x, n) => { x.at = 0; if (x.near) paint(n); }); });
 $('add').onclick = $('add2').onclick = () => $('file').click(); $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('drag'); } });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); if (e.dataTransfer?.files.length) { if (book) location.hash = '#library'; addFiles([...e.dataTransfer.files]); } });
 addEventListener('keydown', e => {
+  if (book && e.key === 'Escape') { options(false); notes.escape(); return; }
   if (!book || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
-  if (e.key === 'Escape') options(false);
-  const f = { ' ': e.target.tagName === 'BUTTON' ? null : toggle, ArrowLeft: () => hop(-1), ArrowRight: () => hop(1), '[': () => jump(-1), ']': () => jump(1) }[e.key]; if (f) { e.preventDefault(); f(); }
+  const f = { ' ': e.target.tagName === 'BUTTON' ? null : toggle, ArrowLeft: () => hop(-1), ArrowRight: () => hop(1), '[': () => jump(-1), ']': () => jump(1), h: notes.toggle, H: notes.toggle, s: notes.eye, S: notes.eye }[e.key]; if (f) { e.preventDefault(); f(); }
 });
 addEventListener('pagehide', halt); addEventListener('hashchange', route);
 
 books = await shelf.list(); route();
+/* books added before Lectern looked for exercises are searched now, by themselves */
+async function catchUp() {
+  for (const b of [...books]) {
+    if (b.v >= 2 || b.away) continue; let d;
+    try {
+      const f = await shelf.file(b.id); if (!f) continue; d = await openPdf(f); const was = b.sections[b.s];
+      const found = b.noText ? b.sections : await addQuestionSections(d, b.sections, pdfjs.Util, () => { });
+      if (book === b) return void addEventListener('hashchange', () => setTimeout(catchUp, 500), { once: true }); // not while it is being read
+      b.sections = found; b.s = Math.max(0, found.findIndex(s => s.t === was?.t && s.p === was?.p)); b.v = 2; await save(b); if (!book) drawLibrary();
+    } catch { } finally { d?.destroy(); }
+  }
+}
+cloud.start(() => books, () => { if (!book && !document.querySelector('#rename')) drawLibrary(); if (!playing) fillVoices(); }).catch(() => { });
+catchUp();

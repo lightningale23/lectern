@@ -24,5 +24,7 @@ export const shelf = {
   },
   save(book) { return memory ? Promise.resolve() : run(['books'], 'readwrite', t => t.objectStore('books').put(book)).catch(() => { }); },
   file(id) { return memory ? Promise.resolve(memory.files.get(id)) : run(['files'], 'readonly', t => t.objectStore('files').get(id)); },
+  piece(id) { return memory ? Promise.resolve(null) : run(['files'], 'readonly', t => t.objectStore('files').get('piece:' + id)).catch(() => null); },
+  keepPiece(id, f) { if (!memory) run(['files'], 'readwrite', t => t.objectStore('files').put(f, 'piece:' + id)).catch(() => { }); },
   async remove(id) { if (memory) { memory.books.delete(id); memory.files.delete(id); return; } await run(['books', 'files'], 'readwrite', t => { t.objectStore('files').delete(id); t.objectStore('books').delete(id); }); },
 };

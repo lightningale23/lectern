@@ -1,5 +1,6 @@
 /* Splits a book into sections: from its bookmarks, or from numbered headings, or from large type, or every ten pages. */
 import { pageText } from './text.js';
+import { addQuestionSections } from './questions.js';
 
 const tidy = s => String(s || '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
 
@@ -99,5 +100,7 @@ export async function findSections(doc, Util, tell) {
     sections = [];
     for (let p = 1; p <= doc.numPages; p += 10) sections.push({ t: `Pages ${p} to ${Math.min(doc.numPages, p + 9)}`, l: 0, p, y: 0 });
   } else if (sections[0].p > 1) sections.unshift({ t: 'Opening pages', l: 0, p: 1, y: 0 });
+  if (!noText) sections = await addQuestionSections(doc, sections, Util, tell);
   return { sections, noText };
 }
+export { addQuestionSections };
