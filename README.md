@@ -1,8 +1,9 @@
 # Lectern
 
-A PDF textbook reader that reads aloud and highlights each word on the real page.
+A PDF and EPUB textbook reader that reads aloud and highlights each word on the page.
 
-- Add PDFs from your computer. They stay in your browser and are never uploaded.
+- Add PDFs or EPUBs from your computer. They stay in your browser and are never uploaded.
+- EPUBs show text that fits the screen. Exponents, subscripts, vectors and units are read out properly; equations that are pictures are read by their number. Tap a figure or equation mentioned in the text to see it without losing your place.
 - Sections come from the PDF's bookmarks. If it has none, Lectern looks for numbered headings, then large headings, then splits every ten pages.
 - Each chapter's multiple choice, questions, exercises and problems get their own entries in the section list.
 - Highlight with the pencil (`H`) and add notes. `S` hides them.

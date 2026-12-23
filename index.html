@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lectern</title>
-<meta name="claude:search" content="A PDF textbook reader that reads aloud. You add PDFs to a bookshelf, open a section from the sidebar, and see the real pages while a voice reads and each word is highlighted as it is spoken. It keeps your place in every book, jumps to each chapter's exercises, and holds highlights and notes. Deep teal and white e-reader look with a continue-reading card, a section sidebar and an upright player strip on the right. Also known as a read-aloud or text-to-speech PDF app.">
+<meta name="claude:search" content="A PDF textbook reader that reads aloud. You add PDF or EPUB books to a bookshelf, open a section from the sidebar, and see the real pages while a voice reads and each word is highlighted as it is spoken. It keeps your place in every book, jumps to each chapter's exercises, and holds highlights and notes. Deep teal and white e-reader look with a continue-reading card, a section sidebar and an upright player strip on the right. Also known as a read-aloud or text-to-speech PDF app.">
 <meta name="description" content="Reads PDF textbooks aloud and highlights each word on the real page. Books stay in your browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f4c5c'/%3E%3Cpath d='M8 10h16M8 16h9M8 22h13' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M20 16h4' stroke='%23ff8f52' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -16,8 +16,9 @@
 <meta name="theme-color" content="#0f4c5c">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
 <link rel="stylesheet" href="css/app.css">
+<style id="bookcss"></style>
 </head>
 <body>
 <div id="library">
@@ -25,7 +26,7 @@
     <div class="bar">
       <a class="logo" href="#library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h7M5 17h11"/><path class="hot" d="M16 12h3"/></svg>Lectern</a>
       <button class="ghost" id="add" type="button">Add books</button>
-      <input type="file" id="file" accept=".pdf,application/pdf" multiple hidden>
+      <input type="file" id="file" accept=".pdf,.epub,application/pdf,application/epub+zip" multiple hidden>
     </div>
     <div class="in"><h1>Your library</h1><p id="count"></p></div>
   </header>
@@ -34,7 +35,7 @@
     <ul id="jobs"></ul>
     <section id="resume"></section>
     <section id="books"></section>
-    <section class="drop"><strong>Drop textbooks here</strong><p>You read the real pages, with their own layout and pictures. Large PDFs are fine.</p><button class="solid" id="add2" type="button">Choose files</button></section>
+    <section class="drop"><strong>Drop textbooks here</strong><p>PDFs show the real pages. EPUBs show text that fits your screen, which is easier on a phone.</p><button class="solid" id="add2" type="button">Choose files</button></section>
     <section class="voices"><div><strong>Reading voice</strong><p id="voiceNote" role="status"></p></div><select id="voice2" aria-label="Reading voice"></select><button class="btn" id="hear2" type="button">Hear it</button><a class="btn" id="inClaude" href="https://claude.ai/artifact/JMhqimfHtzkYDqDLUEqREk" title="Private: opens only for the owner" hidden>Open with Claude voices</a></section>
     <p class="fine" id="where"></p>
   </main>
@@ -84,6 +85,8 @@
     </div>
   </aside>
   <aside id="notes" aria-label="Highlights and notes" hidden><header><b>Highlights and notes</b><button class="btn bare" id="notesX" type="button" aria-label="Close">✕</button></header><div id="notesList"></div></aside>
+  <div id="peek" role="dialog" aria-labelledby="peekName" hidden><header><b id="peekName"></b><button class="btn" id="peekGo" type="button">Go there</button><button class="btn bare" id="peekX" type="button" aria-label="Close">✕</button></header><div id="peekBody"></div></div>
+  <div id="lens" role="dialog" aria-label="Picture" hidden><button class="btn" type="button">Close</button><img id="lensPic" alt=""></div>
   <div id="note" role="dialog" aria-label="Highlight" hidden></div>
 </div>
 <div id="toast" role="alert" hidden></div>

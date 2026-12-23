@@ -13,13 +13,13 @@ export function sentences(W) {
 }
 
 const WORDS = { '=': 'equals', '+': 'plus', '−': 'minus', '×': 'times', '÷': 'divided by', '≈': 'is about', '≃': 'is about', '∼': 'about', '~': 'about', '≠': 'is not equal to', '<': 'is less than', '>': 'is greater than', '≤': 'is at most', '≥': 'is at least', '±': 'plus or minus', '→': 'to', '∞': 'infinity', '∝': 'is proportional to', '√': 'the square root of', '∑': 'the sum of', '∫': 'the integral of', '°': ' degrees', '′': 'prime', '″': 'double prime', '∂': 'partial', '·': ' ', 'ˆ': 'hat', '|': ' ', '°C': ' degrees Celsius', '°F': ' degrees Fahrenheit', '&': 'and',
-  α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', Δ: 'delta', ε: 'epsilon', ζ: 'zeta', η: 'eta', θ: 'theta', κ: 'kappa', λ: 'lambda', μ: 'mu', µ: 'mu', ν: 'nu', π: 'pi', ρ: 'rho', σ: 'sigma', Σ: 'sigma', τ: 'tau', φ: 'phi', Φ: 'phi', χ: 'chi', ψ: 'psi', ω: 'omega', Ω: 'omega' };
+  α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', Δ: 'delta', ε: 'epsilon', ζ: 'zeta', η: 'eta', θ: 'theta', κ: 'kappa', λ: 'lambda', μ: 'mu', µ: 'mu', ν: 'nu', π: 'pi', ρ: 'rho', σ: 'sigma', Σ: 'sigma', τ: 'tau', φ: 'phi', Φ: 'phi', χ: 'chi', ψ: 'psi', ω: 'omega', Ω: 'omega', ϕ: 'phi', ϵ: 'epsilon', Ψ: 'psi', ψ: 'psi', Λ: 'lambda', Γ: 'gamma', Θ: 'theta', '≪': 'is much less than', '≫': 'is much greater than' };
 const FULL = { 'fig.': 'Figure', 'figs.': 'Figures', 'eq.': 'Equation', 'eqs.': 'Equations', 'e.g.': 'for example', 'e.g.,': 'for example,', 'i.e.': 'that is', 'i.e.,': 'that is,', 'vs.': 'versus', 'approx.': 'approximately' };
 const UNIT = { m: 'meters', km: 'kilometers', cm: 'centimeters', s: 'second', h: 'hour', hr: 'hour', kg: 'kilograms', g: 'grams', J: 'joules', N: 'newtons', W: 'watts', C: 'coulombs', V: 'volts', mol: 'mole', K: 'kelvin' };
 function say(w) {
   let s = (w.say ?? w.t).replace(/^(k?m|cm|k?g|J|N|W|C|V)\/(s|h|hr|mol|kg|g|m|K)(?= (?:squared|cubed)|\W*$)/, (_, a, b) => `${UNIT[a]} per ${UNIT[b].replace(/s$/, '')}`);
   if (FULL[s.toLowerCase()]) return FULL[s.toLowerCase()];
-  s = s.replace(/^[•▪■●◆►*]+$/, '').replace(/°[CF]\b|[=+−×÷≈≃∼~≠<>≤≥±→∞∝√∑∫°&′″∂·ˆ|]|[α-ωΑ-Ωµ]/g, c => WORDS[c] ? ` ${WORDS[c]} ` : c);
+  s = s.replace(/^[•▪■●◆►*]+$/, '').replace(/°[CF]\b|[=+−×÷≈≃∼~≠<>≤≥±→∞∝√∑∫°&′″∂·ˆ|]|[α-ωΑ-Ωµϕϵ≪≫]/g, c => WORDS[c] ? ` ${WORDS[c]} ` : c);
   return s.replace(/(\p{L})[—–](?=\p{L})/gu, '$1, ').replace(/^[—–]+$/, ',').replace(/\.{3,}|(?:\. ){2,}/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -27,8 +27,8 @@ function say(w) {
 export function script(W, a, b) {
   let text = ''; const at = [], cost = []; let sum = 0;
   for (let i = a; i <= b; i++) {
+    let s = say(W[i]).replace(/ +([,.;:?!)])/g, '$1'); if (/^[,.;:?!)]/.test(s)) text = text.trimEnd();
     at.push(text.length); cost.push(sum);
-    let s = say(W[i]);
     const split = i < b && W[i].eol && /\p{L}-$/u.test(s) && /^\p{Ll}/u.test(W[i + 1].t);
     if (split) s = s.slice(0, -1);
     text += s + (split || !s ? '' : ' ');

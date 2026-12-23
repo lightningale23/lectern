@@ -38,7 +38,7 @@ export const cloud = {
   },
   push(b, wait = 2500) {
     if (!this.db || !this.ready) return; const k = keyOf(b); clearTimeout(this.timers[k]);
-    this.timers[k] = setTimeout(() => this.chain = this.chain.then(() => { const { id, away, ...r } = b; return this.db.doc(this.col + '/' + k).set(plain(r)); }).catch(() => { }), wait);
+    this.timers[k] = setTimeout(() => this.chain = this.chain.then(() => { const { id, away, marks, ...r } = b; return this.db.doc(this.col + '/' + k).set(plain(r)); }).catch(() => { }), wait);
   },
   async drop(b) {
     if (!this.db) return; clearTimeout(this.timers[keyOf(b)]);
@@ -46,13 +46,13 @@ export const cloud = {
     await this.db.doc(this.col + '/' + keyOf(b)).delete().catch(() => { });
   },
   state(b) {
-    if (!this.db) return ''; if (this.busy?.b === b) return this.busy.say; if (b.away) return b.parts ? 'From another device' : 'Add its PDF on this device';
+    if (!this.db) return ''; if (this.busy?.b === b) return this.busy.say; if (b.away) return b.parts ? 'From another device' : `Add its ${b.kind === 'epub' ? 'EPUB' : 'PDF'} on this device`; if (b.kind === 'epub') return 'Place and notes sync';
     return b.parts ? 'Synced' : b.stay ? 'PDF on this device only' : b.tooBig ? 'No room to sync the PDF' : this.files ? 'PDF waiting to sync' : 'Place and notes sync';
   },
   /* sends PDFs one at a time; pieces already sent are remembered, so it carries on after a reload */
   async upload() {
     if (!this.files || !this.ready || this.busy) return;
-    const b = this.books().find(x => !x.away && !x.parts && !x.stay && !x.tooBig && !x.failed); if (!b) return;
+    const b = this.books().find(x => !x.away && x.kind !== 'epub' && !x.parts && !x.stay && !x.tooBig && !x.failed); if (!b) return;
     this.busy = { b, say: 'Syncing the PDF' }; this.changed(); let worker;
     try {
       const file = await shelf.file(b.id), sent = b.sent || []; if (!file) throw new Error('missing');
