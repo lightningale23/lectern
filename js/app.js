@@ -65,7 +65,7 @@ function addFiles(files) {
 }
 function drawLibrary() {
   const byUse = [...books].sort((a, b) => (b.opened || b.added) - (a.opened || a.added)), last = byUse.find(b => b.opened);
-  $('count').textContent = books.length ? `${books.length} book${books.length > 1 ? 's' : ''}, saved in this browser` : 'Add a textbook to start reading.';
+  $('count').textContent = books.length ? `${books.length} book${books.length > 1 ? 's' : ''}, ${cloud.ready ? 'synced to your Claude account' : 'saved in this browser'}` : 'Add a textbook to start reading.';
   const mini = make('div', { className: 'mini' }), meter = make('i'); if (last?.cover) mini.append(make('img', { src: last.cover, alt: '' })); if (last) meter.style.width = part(last) + '%';
   $('resume').replaceChildren(...last ? [mini, make('div', { className: 'mid' }, make('small', { textContent: 'Continue reading' }), make('h2', { textContent: last.sections[last.s]?.t || last.title }), make('p', { textContent: `${last.title}, section ${last.s + 1} of ${last.sections.length}` }), make('span', { className: 'meter' }, meter)), make('button', { className: 'solid', type: 'button', textContent: 'Resume', onclick: () => go(last, last.s) })] : []);
   $('books').replaceChildren(...books.length ? [make('h2', { className: 'head', textContent: 'Bookshelf' }), make('div', { className: 'shelf' }, ...byUse.map(card))] : []);

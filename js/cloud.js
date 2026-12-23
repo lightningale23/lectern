@@ -27,6 +27,9 @@ export const cloud = {
       if (r.removed) { if (b && b.away) { this.books().splice(this.books().indexOf(b), 1); news = true; } continue; }
       if (!b) { this.books().push({ ...r, id: 'c' + d.id, away: true }); news = true; continue; }
       if (JSON.stringify([r.parts, r.title]) !== JSON.stringify([b.parts, b.title]) && !(b.parts && !r.parts)) { b.parts = r.parts; if ((r.named || 0) >= (b.named || 0)) b.title = r.title; news = true; }
+      if ((r.v || 1) > (b.v || 1) && !location.hash.startsWith('#' + b.id + '-')) { // another device has found the exercises since
+        const t = b.sections[b.s]; b.sections = r.sections; b.v = r.v; b.s = Math.max(0, r.sections.findIndex(x => x.t === t?.t && x.p === t?.p)); news = true;
+      }
       if ((r.opened || 0) > (b.opened || 0)) { const t = r.sections[r.s], i = b.sections.findIndex(x => x.t === t?.t && x.p === t?.p); if (i >= 0) { b.s = i; b.w = r.w; b.opened = r.opened; news = true; } }
       const notes = mergeNotes(b.notes, r.notes); if (JSON.stringify(notes) !== JSON.stringify(b.notes || [])) { b.notes = notes; news = true; }
       if (news && !b.away) shelf.save(b);
