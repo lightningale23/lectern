@@ -3,6 +3,7 @@ import { pageText, dropFurniture, findHeading } from './text.js';
 import { findSections, addQuestionSections } from './sections.js';
 import { sentences, script, BrowserVoice, ClaudeVoice } from './speech.js';
 import { shelf } from './shelf.js';
+import { cutPage } from './tiles.js';
 import { sharpen } from './sharpen.js';
 import { notesTool } from './notes.js';
 import { cloud, keyOf } from './cloud.js';
@@ -124,7 +125,7 @@ const textOf = async p => { if (p < 1 || p > doc.numPages) return { lines: [] };
 
 function show(i, word = 0, page = 0) {
   const v = ++visit, a = book.sections[i], b = book.sections[i + 1]; sec = i;
-  W = []; cur = -1; views.clear(); watcher.disconnect();
+  W = []; cur = -1; views.clear(); watcher.disconnect(); if (innerWidth <= 900) zoom = 1;
   Object.assign(book, { s: i, w: word, opened: Date.now() }); save(book);
   document.title = a.t + ' · Lectern'; $('secName').textContent = $('nowName').textContent = a.t; $('chapName').textContent = chapter(i); $('mins').textContent = ''; $('nth').textContent = `${i + 1} of ${book.sections.length}`; $('bar').style.width = '0'; $('pageIn').value = page || a.p;
   for (const id of ['secPrev', 'prev2']) $(id).disabled = i === 0; for (const id of ['secNext', 'next2']) $(id).disabled = !b;
@@ -136,8 +137,10 @@ async function load(v, a, b, word, page) {
   let last = b ? Math.max(a.p, b.p) : doc.numPages;
   if (b && b.p > a.p) { const t = await textOf(b.p), body = dropFurniture(t.lines, [await textOf(b.p - 1), await textOf(b.p + 1)]); if (v !== visit) return; if (findHeading(body, b) === 0) last--; }
   const nums = Array.from({ length: last - a.p + 1 }, (_, k) => a.p + k), first = (await doc.getPage(a.p)).getViewport({ scale: 1 }); if (v !== visit) return;
-  $('pages').replaceChildren(...nums.map(n => { const el = make('div', { className: 'pg' }, make('canvas')); el.dataset.n = n; views.set(n, { el, ratio: first.height / first.width, at: 0 }); return el; }));
-  sizePages(); $('desk').scrollTop = 0; if (page) reveal(page); views.forEach(x => watcher.observe(x.el));
+  const flow = $('flow').value === 'columns', FULL = { x0: 0, x1: 1, y0: 0, y1: 1 }; $('pages').replaceChildren();
+  if (!flow) { for (const n of nums) addPage(n, first.height / first.width, [FULL]); sizePages(); }
+  else $('pages').append(make('p', { className: 'wait', textContent: 'Laying out the page…' }));
+  $('desk').scrollTop = 0; if (page && !flow) reveal(page);
   const words = [];
   for (const n of nums) {
     const t = await textOf(n); if (v !== visit) return;
@@ -145,7 +148,17 @@ async function load(v, a, b, word, page) {
     let L = dropFurniture(t.lines, near);
     const from = n === a.p ? findHeading(L, a) : 0, to = b && n === b.p ? Math.max(findHeading(L, b), n === a.p ? from : 0) : L.length;
     const all = L; L = L.slice(from, to);
-    if (n === a.p && !page && !word && L[0] && from) $('desk').scrollTop = views.get(n).el.offsetTop + L[0].y * views.get(n).el.clientHeight - 60;
+    // captions are often stored after the text: leave out those that belong beside or above the heading this section starts with
+    if (from && L[0]) { const h = L[0], half = l => l.x1 < .53 ? 1 : l.x0 > .47 ? 2 : 0; L = L.filter(l => l === h || !(half(h) === 2 && half(l) === 1 || half(l) === half(h) && l.end < h.y)); }
+    const kept = new Set(L);
+    if (flow) {
+      const p = await doc.getPage(n), vp = p.getViewport({ scale: 1 }), out = t.lines.filter(l => !all.includes(l)), side = s => all.filter(l => s ? l.x0 > .47 : l.x1 < .53).length;
+      let boxes = await cutPage(p, { two: side(0) > 5 && side(1) > 5, across: all.filter(l => l.x0 < .44 && l.x1 > .56).map(l => [l.y, l.end]), top: Math.max(0, ...out.filter(l => l.end < .2).map(l => l.end + .003)), bottom: Math.min(1, ...out.filter(l => l.y > .8).map(l => l.y - .003)) }).catch(() => [FULL]); if (v !== visit) return;
+      // pieces with nothing from this section on them are left out
+      const within = (l, x) => { const cx = (l.x0 + l.x1) / 2, cy = (l.y + l.end) / 2; return cx >= x.x0 && cx <= x.x1 && cy >= x.y0 && cy <= x.y1; };
+      if ($('fade').checked) { const left = boxes.flatMap(x => { const inn = L.filter(l => within(l, x)), rest = all.filter(l => !L.includes(l) && within(l, x)); if (!inn.length && (rest.length || (from && n === a.p) || to < all.length)) return []; if (!rest.length) return [x]; const size = ls => ls.reduce((k, l) => k + l.text.length, 0); if (size(rest) > size(inn) * 3 && !inn.includes(L[0])) return []; const u = Math.min(...inn.map(l => l.y)), d = Math.max(...inn.map(l => l.end)); return [{ ...x, y0: rest.some(l => l.end < u + .004) ? Math.max(x.y0, u - .012) : x.y0, y1: rest.some(l => l.y > d - .004) ? Math.min(x.y1, d + .008) : x.y1 }]; }); if (left.length) { boxes = left; const seen = L.filter(l => boxes.some(x => within(l, x))); if (seen.length) L = seen; } }
+      $('pages').querySelector('.wait')?.remove(); addPage(n, vp.height / vp.width, boxes); sizePages(); if (page === n) reveal(n);
+    } else if (n === a.p && !page && !word && L[0] && from) $('desk').scrollTop = spot(n, 0, L[0].y) - 60;
     L.forEach((l, k) => l.words.forEach((w, j) => {
       const eol = j === l.words.length - 1, o = L[k + 1]; let stop = false;
       if (eol && o && /^\d{1,3}\.$/.test(o.words[0].t)) stop = true; // the next numbered question
@@ -156,7 +169,7 @@ async function load(v, a, b, word, page) {
       }
       words.push({ ...w, n, eol, stop });
     }));
-    veil(n, all, from, to);
+    veil(n, all, kept, to);
   }
   W = words; notes.draw(); $('play').disabled = !W.length;
   if (!W.length) { $('status').textContent = 'There is no text to read on these pages.'; toast(book.noText ? 'This book is scanned pictures, so it can’t be read aloud.' : 'There is no text to read on these pages.', 4000); return; }
@@ -165,60 +178,76 @@ async function load(v, a, b, word, page) {
 const idle = () => { const min = Math.max(1, Math.round(W.length / 165 / pref.get('rate', 1))); $('mins').textContent = min + ' min'; $('status').textContent = 'Press play, or click a word on the page.'; };
 
 /* ---------- drawing pages ---------- */
-const reveal = n => { const x = views.get(n); if (x) $('desk').scrollTop = x.el.offsetTop - 54; };
-function sizePages() {
-  const box = getComputedStyle($('desk')), room = $('desk').clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight);
-  const w = Math.max(240, Math.min($('reader').classList.contains('wide') ? 1100 : 860, room) * zoom);
-  for (const x of views.values()) { x.el.style.width = w + 'px'; x.el.style.height = w * x.ratio + 'px'; }
+/* A page is drawn as one or more pieces. Each holds a sheet the size of the whole page, shifted so its part shows, and everything on the page is placed on the sheet. */
+function addPage(n, ratio, boxes) {
+  views.set(n, { ratio, tiles: boxes.map((box, i) => {
+    const sheet = make('div', { className: 'sheet' }), el = make('div', { className: 'pg' }, make('canvas'), sheet), t = { n, box, el, sheet, at: 0 }; if (!i) el.dataset.n = n; tiles.set(el, t); $('pages').append(el); watcher.observe(el); return t;
+  }) });
 }
-const watcher = new IntersectionObserver(es => { for (const e of es) { const x = views.get(+e.target.dataset.n); if (!x) continue; x.near = e.isIntersecting; if (x.near) paint(+e.target.dataset.n); else if (x.at) { x.task?.cancel(); x.el.querySelector('canvas').width = 0; x.at = 0; } } }, { root: $('desk'), rootMargin: '900px 0px' });
-async function paint(n) {
-  const x = views.get(n), d = doc; if (!x || !d) return;
-  const p = await d.getPage(n).catch(() => null); if (!p || views.get(n) !== x || !x.near) return;
-  const v = p.getViewport({ scale: 1 }); if (Math.abs(x.ratio - v.height / v.width) > .001) { x.ratio = v.height / v.width; x.el.style.height = x.el.clientWidth * x.ratio + 'px'; }
-  const scale = Math.min(x.el.clientWidth * Math.min(2.5, devicePixelRatio || 1), 2600) / v.width; if (Math.abs(x.at - scale) < .01) return;
-  x.task?.cancel(); x.at = scale;
-  const vp = p.getViewport({ scale }), c = make('canvas', { width: Math.floor(vp.width), height: Math.floor(vp.height) });
-  x.task = p.render({ canvasContext: c.getContext('2d'), viewport: vp });
-  const mine = () => views.get(n) === x && x.at === scale;
-  try { await x.task.promise; if (!mine()) return; x.el.querySelector('canvas').replaceWith(c); if ($('sharp').checked) await sharpen(p, c, mine); } catch { if (x.at === scale) x.at = 0; }
+const eachTile = f => views.forEach(x => x.tiles.forEach(f)), sheets = n => views.get(n)?.tiles.map(t => t.sheet) || [];
+const tileAt = (n, x, y) => { const all = views.get(n)?.tiles || []; return all.find(({ box: b }) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) || all.find(({ box: b }) => y >= b.y0 && y <= b.y1) || all[0]; };
+const spot = (n, x, y) => { const t = tileAt(n, x, y); return t ? t.el.offsetTop + (y - t.box.y0) / (t.box.y1 - t.box.y0) * t.el.clientHeight : 0; };
+const reveal = n => { const t = views.get(n)?.tiles[0]; if (t) $('desk').scrollTop = t.el.offsetTop - 54; };
+function sizePages() {
+  const box = getComputedStyle($('desk')), room = $('desk').clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight), w = Math.max(200, Math.min($('reader').classList.contains('wide') ? 1100 : 860, room) * zoom);
+  views.forEach(({ ratio, tiles }) => tiles.forEach(({ el, sheet, box: b }) => {
+    const full = w / (b.x1 - b.x0); el.style.width = w + 'px'; el.style.height = full * ratio * (b.y1 - b.y0) + 'px';
+    Object.assign(sheet.style, { width: full + 'px', height: full * ratio + 'px', left: -b.x0 * full + 'px', top: -b.y0 * full * ratio + 'px' });
+  }));
+}
+const tiles = new WeakMap(), watcher = new IntersectionObserver(es => { for (const e of es) { const t = tiles.get(e.target); if (!t) continue; t.near = e.isIntersecting; if (t.near) paint(t); else if (t.at) { t.task?.cancel(); t.el.querySelector('canvas').width = 0; t.at = 0; } } }, { root: $('desk'), rootMargin: '900px 0px' });
+async function paint(t) {
+  const d = doc, live = () => views.get(t.n)?.tiles.includes(t); if (!d || !live()) return;
+  const p = await d.getPage(t.n).catch(() => null); if (!p || !live() || !t.near) return;
+  const v = p.getViewport({ scale: 1 }), x = views.get(t.n), b = t.box; if (Math.abs(x.ratio - v.height / v.width) > .001) { x.ratio = v.height / v.width; sizePages(); }
+  const part = b.x1 - b.x0, scale = Math.min(t.el.clientWidth * Math.min(3, devicePixelRatio || 1), 2600) / (v.width * part); if (Math.abs(t.at - scale) < .01) return;
+  t.task?.cancel(); t.at = scale;
+  const vp = p.getViewport({ scale, offsetX: -b.x0 * v.width * scale, offsetY: -b.y0 * v.height * scale }), c = make('canvas', { width: Math.floor(v.width * part * scale), height: Math.max(1, Math.floor(v.height * (b.y1 - b.y0) * scale)) });
+  t.task = p.render({ canvasContext: c.getContext('2d'), viewport: vp });
+  const mine = () => live() && t.at === scale;
+  try { await t.task.promise; if (!mine()) return; t.el.querySelector('canvas').replaceWith(c); if ($('sharp').checked) await sharpen(p, c, mine, v.width * scale); } catch { if (t.at === scale) t.at = 0; }
 }
 /* the parts of a page that belong to the sections before and after are whitened, column by column */
-function veil(n, L, from, to) {
-  if (!from && to >= L.length) return; const el = views.get(n)?.el; if (!el) return;
+function veil(n, L, kept, to) {
+  if (kept.size >= L.length) return;
   const side = l => l.x1 < .53 ? 1 : l.x0 > .47 ? 2 : 0, two = [1, 2].every(s => L.filter(l => side(l) === s).length > 3);
   for (const c of two ? [1, 2] : [0]) {
-    const mine = l => !two || !side(l) || side(l) === c, has = (a, b) => L.slice(a, b).filter(mine), inn = has(from, to), before = has(0, from), after = has(to), add = (a, b) => { if (b - a > .006) { const v = make('i', { className: 'veil' }); Object.assign(v.style, { left: c === 2 ? '50%' : 0, right: c === 1 ? '50%' : 0, top: a * 100 + '%', height: (b - a) * 100 + '%' }); el.append(v); } };
+    const mine = l => !two || !side(l) || side(l) === c, inn = L.filter(l => kept.has(l) && mine(l)), before = L.filter((l, i) => i < to && !kept.has(l) && mine(l)), after = L.slice(to).filter(mine);
+    const add = (a, b) => { if (b - a > .006) for (const sh of sheets(n)) { const v = make('i', { className: 'veil' }); Object.assign(v.style, { left: c === 2 ? '50%' : 0, right: c === 1 ? '50%' : 0, top: a * 100 + '%', height: (b - a) * 100 + '%' }); sh.append(v); } };
     if (!inn.length) { if (before.length || after.length) add(0, 1); continue; }
     if (before.length) add(0, Math.min(...inn.map(l => l.y)) - .004); if (after.length) add(Math.max(...inn.map(l => l.end)) + .004, 1);
   }
 }
-const redraw = () => { const desk = $('desk'), f = desk.scrollTop / (desk.scrollHeight || 1); sizePages(); desk.scrollTop = f * desk.scrollHeight; views.forEach((x, n) => x.near && paint(n)); };
-let sizeT; new ResizeObserver(() => { clearTimeout(sizeT); sizeT = setTimeout(() => views.size && redraw(), 150); }).observe($('desk'));
-const setZoom = z => { zoom = Math.min(2.5, Math.max(.5, +z.toFixed(2))); pref.set('zoom', zoom); redraw(); };
+const redraw = () => { const desk = $('desk'), f = desk.scrollTop / (desk.scrollHeight || 1); sizePages(); desk.scrollTop = f * desk.scrollHeight; eachTile(t => t.near && paint(t)); };
+let sizeT, deskW = 0; new ResizeObserver(() => { clearTimeout(sizeT); sizeT = setTimeout(() => { const w = $('desk').clientWidth; if (views.size && w !== deskW) { deskW = w; redraw(); } }, 150); }).observe($('desk'));
+const setZoom = z => { zoom = Math.min(4, Math.max(.5, +z.toFixed(3))); pref.set('zoom', zoom); redraw(); };
 
 /* ---------- the highlighted word ---------- */
 const hl = make('div', { className: 'hl' }); let handled = 0, saveT;
 for (const t of ['wheel', 'touchmove', 'pointerdown']) $('desk').addEventListener(t, () => handled = Date.now(), { passive: true });
 function mark(i, jump) {
   const w = W[i]; if (!w || i === cur && !jump) return; cur = i;
-  const x = views.get(w.n); if (!x) return; if (hl.parentNode !== x.el) x.el.append(hl);
+  const x = tileAt(w.n, w.x + w.w / 2, w.y + w.h / 2); if (!x) return; if (hl.parentNode !== x.sheet) x.sheet.append(hl);
   Object.assign(hl.style, { left: (w.x - .002) * 100 + '%', top: w.y * 100 + '%', width: (w.w + .004) * 100 + '%', height: w.h * 100 + '%' });
   $('bar').style.width = (i + 1) / W.length * 100 + '%'; if (document.activeElement !== $('pageIn')) $('pageIn').value = w.n;
   const desk = $('desk'), r = hl.getBoundingClientRect(), d = desk.getBoundingClientRect();
   if ((jump || Date.now() - handled > 4000) && (r.top < d.top + d.height * .12 || r.bottom > d.top + d.height * .75)) desk.scrollBy({ top: r.top - d.top - d.height * .3, behavior: jump || matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  if (desk.scrollWidth > desk.clientWidth + 4 && Date.now() - handled > 4000 && (r.left < d.left + 8 || r.right > d.right - 8)) desk.scrollLeft += r.left - d.left - d.width * .15;
   clearTimeout(saveT); const b = book, s = sec; saveT = setTimeout(() => { if (b.s === s) { b.w = i; save(b); } }, 1200);
 }
 function wordAt(cx, cy) {
   const pg = document.elementsFromPoint(cx, cy).find(x => x.classList.contains('pg')); if (!pg) return -1;
-  const n = +pg.dataset.n, r = pg.getBoundingClientRect(), fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height; let best = -1, d = .04;
-  W.forEach((w, i) => { if (w.n !== n) return; const q = Math.max(w.x - fx, fx - w.x - w.w, 0) + 2 * Math.max(w.y - fy, fy - w.y - w.h, 0); if (q < d) { d = q; best = i; } });
+  const { n, sheet, box: q0 } = tiles.get(pg), r = sheet.getBoundingClientRect(), fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height; let best = -1, d = .04;
+  W.forEach((w, i) => { if (w.n !== n || w.x + w.w < q0.x0 || w.x > q0.x1 || w.y + w.h < q0.y0 || w.y > q0.y1) return; const q = Math.max(w.x - fx, fx - w.x - w.w, 0) + 2 * Math.max(w.y - fy, fy - w.y - w.h, 0); if (q < d) { d = q; best = i; } });
   return best;
 }
 $('pages').addEventListener('click', e => {
   if (notes.on || e.target.closest('.pin') || String(getSelection())) return; const best = wordAt(e.clientX, e.clientY);
-  if (best < 0) return; if (playing) play(best); else { mark(best); $('status').textContent = 'Press play to start from here.'; }
+  if (best < 0) return; clearTimeout(tapT); tapT = setTimeout(() => pick(best), matchMedia('(pointer:coarse)').matches ? 280 : 0);
 });
+let tapT; const pick = best => {
+  if (playing) play(best); else { mark(best); $('status').textContent = 'Press play to start from here.'; }
+};
 
 /* ---------- playing ---------- */
 const browser = new BrowserVoice(); let claude = null, asked = !window.claude?.use, nope = '', talking = '', playing = false;
@@ -246,11 +275,11 @@ function hop(d) {
   if (!W.length) return; const all = sentences(W), i = Math.max(0, cur); let k = all.findIndex(([, b]) => b >= i);
   k = d < 0 && i - all[k][0] > 3 ? k : k + d; const t = all[Math.min(all.length - 1, Math.max(0, k))][0]; if (playing) play(t); else mark(t, true);
 }
-const showPage = (p, y = 0) => {
-  if (!views.has(p)) { let i = 0; book.sections.forEach((s, k) => { if (s.p <= p) i = k; }); halt(); history.replaceState(null, '', `#${book.id}-${i}`); show(i, 0, p); }
-  handled = Date.now(); setTimeout(() => { reveal(p); if (y) $('desk').scrollTop += y * (views.get(p)?.el.clientHeight || 0) - 80; }, 60);
+const showPage = async (p, x = 0, y = 0) => {
+  if (!views.has(p)) { let i = 0; book.sections.forEach((s, k) => { if (s.p <= p) i = k; }); halt(); history.replaceState(null, '', `#${book.id}-${i}`); show(i, 0, p); await ready; }
+  handled = Date.now(); setTimeout(() => { reveal(p); if (y) $('desk').scrollTop = spot(p, x, y) - 120; }, 60);
 };
-const notes = notesTool({ $, make, pref, toast, wordAt, words: () => W, book: () => book, view: n => views.get(n)?.el, save: () => save(book), jumpTo: showPage });
+const notes = notesTool({ $, make, pref, toast, wordAt, words: () => W, book: () => book, sheets, save: () => save(book), jumpTo: showPage });
 const jump = d => { const i = sec + d; if (book?.sections[i]) go(book, i); };
 
 /* ---------- voices ---------- */
@@ -286,12 +315,29 @@ $('play').onclick = toggle; $('back').onclick = () => hop(-1); $('fwd').onclick 
 for (const [id, d] of [['secPrev', -1], ['prev2', -1], ['secNext', 1], ['next2', 1]]) $(id).onclick = () => jump(d);
 $('zIn').onclick = () => setZoom(zoom * 1.15); $('zOut').onclick = () => setZoom(zoom / 1.15);
 const tone = t => { t = { warm: 'sepia', dark: 'night' }[t] || t; document.documentElement.dataset.tone = t; $('tone').value = t; }; tone(pref.get('tone', '')); $('tone').onchange = e => { tone(e.target.value); pref.set('tone', e.target.value); };
+/* phone: a sheet for everything that is not needed while reading, and bars that step aside */
+for (const [id, go] of [['mTools', 'mark'], ['mNotes', 'notesBtn'], ['mEye', 'eye'], ['mPrev', 'secPrev'], ['mNext', 'secNext']]) $(id).onclick = () => { options(false); $(go).click(); };
+$('markDone').onclick = () => notes.toggle();
+$('flow').value = pref.get('flow', innerWidth <= 600 ? 'columns' : 'page'); $('flow').onchange = e => { pref.set('flow', e.target.value); if (book && doc) { const at = Math.max(0, cur); halt(); show(sec, at); } };
+{ let last = 0; $('desk').addEventListener('scroll', () => { const y = $('desk').scrollTop, d = y - last; if (Math.abs(d) < 10) return; $('reader').classList.toggle('calm', d > 0 && y > 80); last = y; }, { passive: true }); }
+/* two fingers zoom, two taps zoom in and back out */
+{
+  const desk = $('desk'), pages = $('pages'); let g = null; const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const zoomAt = (z, cx, cy) => { const r = desk.getBoundingClientRect(), x = cx - r.left, y = cy - r.top, was = zoom, fx = desk.scrollLeft + x, fy = desk.scrollTop + y; setZoom(z); const k = zoom / was; desk.scrollLeft = fx * k - x; desk.scrollTop = fy * k - y; };
+  desk.addEventListener('touchstart', e => { if (e.touches.length !== 2 || notes.on) return; const [a, b] = e.touches, r = pages.getBoundingClientRect(); g = { d: gap(e.touches), k: 1, cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2 }; pages.style.transformOrigin = `${g.cx - r.left}px ${g.cy - r.top}px`; }, { passive: true });
+  desk.addEventListener('touchmove', e => { if (!g || e.touches.length !== 2) return; e.preventDefault(); g.k = Math.min(4 / zoom, Math.max(1 / zoom, gap(e.touches) / g.d)); pages.style.transform = `scale(${g.k})`; }, { passive: false });
+  const end = () => { if (!g) return; const { k, cx, cy } = g; g = null; pages.style.transform = ''; if (Math.abs(k - 1) > .04) zoomAt(zoom * k < 1.08 ? 1 : zoom * k, cx, cy); };
+  desk.addEventListener('touchend', end); desk.addEventListener('touchcancel', end); addEventListener('gesturestart', e => { if (book) e.preventDefault(); });
+  let tapped = 0, down = null; desk.addEventListener('pointerdown', e => { down = e.isPrimary ? [e.clientX, e.clientY] : null; }); // a second finger is a pinch, not a tap
+  desk.addEventListener('pointerup', e => { if (e.pointerType !== 'touch' || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 12 || notes.on || !e.target.closest('.pg')) return; const now = Date.now(); if (now - tapped < 300) { tapped = 0; clearTimeout(tapT); zoomAt(zoom > 1.05 ? 1 : 2, e.clientX, e.clientY); } else tapped = now; });
+}
 const small = () => matchMedia('(max-width:900px)').matches; $('reader').classList.toggle('wide', pref.get('wide', false));
-function tocState() { const open = small() ? $('reader').classList.contains('show') : !$('reader').classList.contains('wide'); $('tocBtn').setAttribute('aria-expanded', open); $('tocWord').textContent = open ? 'Hide sections' : 'Sections'; } tocState();
-const options = open => { $('opts').hidden = !open; $('more').setAttribute('aria-expanded', open); };
+function tocState() { const open = small() ? $('reader').classList.contains('show') : !$('reader').classList.contains('wide'); $('tocBtn').setAttribute('aria-expanded', open); $('tocWord').textContent = open ? 'Hide sections' : 'Sections'; $('shade').hidden = !(small() && (open || !$('opts').hidden)); if (small() && open) document.querySelector('#toc a.on')?.scrollIntoView({ block: 'center' }); } tocState();
+const options = open => { $('opts').hidden = !open; $('shade').hidden = !(small() && (open || $('reader').classList.contains('show'))); $('more').setAttribute('aria-expanded', open); };
 $('more').onclick = () => options($('opts').hidden);
-addEventListener('pointerdown', e => { if (!e.target.closest('.player')) options(false); if (!e.target.closest('#toc,#tocBtn') && $('reader').classList.contains('show')) { $('reader').classList.remove('show'); tocState(); } });
+addEventListener('pointerdown', e => { if (e.target.id === 'shade' || !e.target.closest('.player,#shade')) options(false); if (!e.target.closest('#toc,#tocBtn,#toc2') && $('reader').classList.contains('show')) { $('reader').classList.remove('show'); tocState(); } });
 $('tocBtn').onclick = () => { if (small()) $('reader').classList.toggle('show'); else pref.set('wide', $('reader').classList.toggle('wide')); tocState(); };
+$('toc2').onclick = () => { options(false); $('tocBtn').click(); };
 $('filter').oninput = drawToc;
 $('pageIn').onchange = e => {
   const p = parseInt(e.target.value, 10); if (!book || !doc || !(p >= 1 && p <= doc.numPages)) { e.target.value = W[cur]?.n || book?.sections[sec].p; return; }
@@ -299,7 +345,7 @@ $('pageIn').onchange = e => {
   let i = 0; book.sections.forEach((s, k) => { if (s.p <= p) i = k; }); halt(); history.replaceState(null, '', `#${book.id}-${i}`); show(i, 0, p);
 };
 const tick = (id, key, d, f) => { $(id).checked = pref.get(key, d); f($(id).checked); $(id).onchange = e => { pref.set(key, e.target.checked); f(e.target.checked); }; };
-tick('fade', 'fade', true, v => document.body.classList.toggle('nofade', !v)); tick('sharp', 'sharp', true, () => { views.forEach((x, n) => { x.at = 0; if (x.near) paint(n); }); });
+tick('fade', 'fade', true, v => document.body.classList.toggle('nofade', !v)); tick('sharp', 'sharp', true, () => eachTile(t => { t.at = 0; if (t.near) paint(t); }));
 $('add').onclick = $('add2').onclick = () => $('file').click(); $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('drag'); } });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
@@ -326,3 +372,10 @@ async function catchUp() {
 }
 cloud.start(() => books, () => { if (!book && !document.querySelector('#rename')) drawLibrary(); if (!playing) fillVoices(); }).catch(() => { });
 catchUp();
+/* on GitHub Pages Lectern can live on the Home Screen and open without a connection */
+if (window.claude?.use) document.body.classList.add('inclaude');
+else {
+  if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').catch(() => { });
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform), app = navigator.standalone || matchMedia('(display-mode:standalone)').matches;
+  $('install').hidden = !iphone || app || pref.get('noinstall', false); $('installX').onclick = () => { pref.set('noinstall', true); $('install').hidden = true; };
+}

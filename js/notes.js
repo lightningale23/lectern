@@ -1,6 +1,6 @@
 /* Highlights and notes. Each keeps its place on the page itself, so finding the sections again never moves it. */
 const TINTS = { yellow: '#ffe066', green: '#a6e9a0', blue: '#a8d8ff', pink: '#ffb8d6' };
-export function notesTool({ $, make, words, view, book, save, wordAt, jumpTo, toast, pref }) {
+export function notesTool({ $, make, words, sheets, book, save, wordAt, jumpTo, toast, pref }) {
   let on = false, drag = null, open = null, tint = pref.get('tint', 'yellow');
   const live = () => (book()?.notes || []).filter(x => !x.gone);
   const boxes = (a, b) => {
@@ -15,9 +15,10 @@ export function notesTool({ $, make, words, view, book, save, wordAt, jumpTo, to
   function draw(extra) {
     document.querySelectorAll('.pg .ink').forEach(e => e.remove());
     for (const it of [...live(), ...extra ? [extra] : []]) it.r.forEach((r, k) => {
-      const el = view(r.n); if (!el) return;
+      for (const el of sheets(r.n)) {
       const d = make('i', { className: 'ink' }); Object.assign(d.style, { left: r.x * 100 - .2 + '%', top: r.y * 100 + '%', width: r.w * 100 + .4 + '%', height: r.h * 100 + '%', background: TINTS[it.c] || TINTS.yellow }); el.append(d);
       if (it.note && k === it.r.length - 1) { const b = make('button', { className: 'ink pin', type: 'button', textContent: '✎', title: it.note, onclick: e => { e.stopPropagation(); edit(it, e.clientX, e.clientY); } }); b.style.left = (r.x + r.w) * 100 + '%'; b.style.top = r.y * 100 + '%'; el.append(b); }
+      }
     });
   }
   const keep = it => { it.at = Date.now(); save(); draw(); if (!$('notes').hidden) list(); };
@@ -30,9 +31,9 @@ export function notesTool({ $, make, words, view, book, save, wordAt, jumpTo, to
   function close() { if (!open) return; const it = open, v = $('noteText')?.value.trim() ?? ''; open = null; $('note').hidden = true; if (v !== (it.note || '')) { it.note = v; keep(it); } }
   function list() {
     const all = live().sort((a, b) => a.r[0].n - b.r[0].n || a.r[0].y - b.r[0].y);
-    $('notesList').replaceChildren(...all.length ? all.map(it => { const b = make('button', { type: 'button', onclick: () => jumpTo(it.r[0].n, it.r[0].y) }, make('small', { textContent: 'Page ' + it.r[0].n }), make('q', { textContent: it.t }), ...it.note ? [make('span', { textContent: it.note })] : []); b.style.borderColor = TINTS[it.c]; return b; }) : [make('p', { textContent: 'Nothing highlighted yet. Turn on the pencil and drag across some words.' })]);
+    $('notesList').replaceChildren(...all.length ? all.map(it => { const b = make('button', { type: 'button', onclick: () => jumpTo(it.r[0].n, it.r[0].x, it.r[0].y) }, make('small', { textContent: 'Page ' + it.r[0].n }), make('q', { textContent: it.t }), ...it.note ? [make('span', { textContent: it.note })] : []); b.style.borderColor = TINTS[it.c]; return b; }) : [make('p', { textContent: 'Nothing highlighted yet. Turn on Highlight and drag across some words.' })]);
   }
-  const set = v => { on = v; document.body.classList.toggle('marking', on); $('mark').setAttribute('aria-pressed', on); if (on) { show(true); toast('Drag across words to highlight them. Click the pencil or press H to stop.', 4000); } };
+  const set = v => { on = v; document.body.classList.toggle('marking', on); $('mark').setAttribute('aria-pressed', on); $('markDone').hidden = !on; if (on) { show(true); toast(matchMedia('(pointer:coarse)').matches ? 'Slide a finger sideways across words to highlight them.' : 'Drag across words to highlight them. Click the pencil or press H to stop.', 4000); } };
   const show = v => { document.body.classList.toggle('noink', !v); $('eye').setAttribute('aria-pressed', !v); $('eye').title = $('eye').ariaLabel = v ? 'Hide highlights (S)' : 'Show highlights (S)'; pref.set('ink', v); };
   show(pref.get('ink', true));
   const box = $('pages');

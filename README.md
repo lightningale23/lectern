@@ -7,6 +7,8 @@ A PDF textbook reader that reads aloud and highlights each word on the real page
 - Each chapter's multiple choice, questions, exercises and problems get their own entries in the section list.
 - Highlight with the pencil (`H`) and add notes. `S` hides them.
 - Scanned pages are sharpened, and the parts of a page that belong to other sections are faded. Both can be turned off under ⋯.
+- On a phone, two-column pages are shown one column at a time so the print is readable. Pinch or double-tap to zoom.
+- On iPhone, use Share, then Add to Home Screen, to open it full screen and offline.
 - Click any word to start there. Space plays and pauses, the arrow keys move by sentence, `[` and `]` move by section.
 - Voices come from your browser. Microsoft Edge has the most natural ones.
 

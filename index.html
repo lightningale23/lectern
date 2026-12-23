@@ -2,11 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lectern</title>
 <meta name="claude:search" content="A PDF textbook reader that reads aloud. You add PDFs to a bookshelf, open a section from the sidebar, and see the real pages while a voice reads and each word is highlighted as it is spoken. It keeps your place in every book, jumps to each chapter's exercises, and holds highlights and notes. Deep teal and white e-reader look with a continue-reading card, a section sidebar and an upright player strip on the right. Also known as a read-aloud or text-to-speech PDF app.">
 <meta name="description" content="Reads PDF textbooks aloud and highlights each word on the real page. Books stay in your browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f4c5c'/%3E%3Cpath d='M8 10h16M8 16h9M8 22h13' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M20 16h4' stroke='%23ff8f52' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lectern">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0f4c5c">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
@@ -23,6 +30,7 @@
     <div class="in"><h1>Your library</h1><p id="count"></p></div>
   </header>
   <main class="in">
+    <p id="install" hidden><span><b>Keep Lectern on your Home Screen.</b> Tap Share, then Add to Home Screen. It opens full screen, works offline, and iPhone won’t clear your books for not visiting.</span><button class="btn bare" id="installX" type="button" aria-label="Dismiss">✕</button></p>
     <ul id="jobs"></ul>
     <section id="resume"></section>
     <section id="books"></section>
@@ -37,14 +45,17 @@
   <main id="desk">
     <header class="top">
       <button class="btn" id="tocBtn" type="button" aria-expanded="true" aria-controls="toc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM10 5v14"/></svg><span id="tocWord">Hide sections</span></button>
-      <a href="#library" class="btn bare" id="home">← Library</a>
+      <a href="#library" class="btn bare" id="home" aria-label="Library"><span aria-hidden="true">←</span> <span class="hidesm">Library</span></a>
       <b id="secName"></b><small id="chapName"></small>
       <p><span id="mins"></span><label><span>p.</span> <input id="pageIn" inputmode="numeric" autocomplete="off" aria-label="Go to page"> <span id="pageOf"></span></label><span id="nth"></span></p>
     </header>
     <div id="pages"></div>
     <div class="turn"><button class="btn" id="prev2" type="button">← Previous section</button><button class="btn solid" id="next2" type="button">Next section →</button></div>
   </main>
+  <div id="shade" hidden></div>
+  <button id="markDone" type="button" hidden>Done highlighting</button>
   <aside class="player" aria-label="Player">
+    <button id="toc2" type="button" aria-label="Sections"><svg class="line" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
     <button id="secPrev" type="button" aria-label="Previous section" title="Previous section ( [ )"><svg viewBox="0 0 24 24"><path d="M5 5h2.5v14H5zM20 5v14L9 12z"/></svg></button>
     <button id="back" type="button" aria-label="Back one sentence" title="Back one sentence (left arrow)"><svg viewBox="0 0 24 24"><path d="M12 6v12l-9-6zM21 6v12l-9-6z"/></svg></button>
     <button id="play" type="button" disabled aria-label="Play" title="Play or pause (space)"><svg viewBox="0 0 24 24"><path id="playShape" d="M7 4l14 8-14 8z"/></svg></button>
@@ -61,9 +72,11 @@
     <span class="track"><i id="bar"></i></span>
     <div id="opts" hidden>
       <b id="nowName"></b><p id="status" role="status"></p>
+      <div class="tools"><button id="mPrev" type="button"><svg viewBox="0 0 24 24"><path d="M5 5h2.5v14H5zM20 5v14L9 12z"/></svg>Previous</button><button id="mNext" type="button"><svg viewBox="0 0 24 24"><path d="M16.5 5H19v14h-2.5zM4 5v14l11-7z"/></svg>Next</button><button id="mTools" type="button"><svg class="line" viewBox="0 0 24 24"><path d="M14 5l5 5-9 9H5v-5zM4 22h16"/></svg>Highlight</button><button id="mNotes" type="button"><svg class="line" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h3"/></svg>Notes</button><button id="mEye" type="button"><svg class="line" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Show or hide</button></div>
       <select id="rate" aria-label="Speed"></select>
       <select id="voice" aria-label="Voice"></select>
       <button class="btn" id="hear" type="button">Hear this voice</button>
+      <select id="flow" aria-label="Page layout"><option value="page">Whole page</option><option value="columns">One column at a time</option></select>
       <select id="tone" aria-label="Reading light"><option value="">☀ Normal</option><option value="sepia">Sepia</option><option value="dusk">Dusk</option><option value="night">☾ Night</option></select>
       <label><input type="checkbox" id="auto"> Auto-next section</label>
       <label><input type="checkbox" id="fade"> Fade other sections</label>

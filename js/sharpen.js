@@ -28,10 +28,10 @@ const isScan = async page => page.scan ??= await (async () => {
     fnArray.forEach((f, i) => { if (f === OPS.paintImageXObject || f === OPS.paintInlineImageXObject) pics++; if (f === OPS.setTextRenderingMode && argsArray[i][0] === 3) hidden = true; if (f === OPS.showText) text = true; });
     return pics === 1 && (hidden || !text); } catch { return false; }
 })();
-export async function sharpen(page, canvas, still) {
+export async function sharpen(page, canvas, still, across = canvas.width) {
   if (!await isScan(page) || !still()) return;
   if (!worker) { worker = new Worker(URL.createObjectURL(new Blob([`(${job})()`], { type: 'text/javascript' }))); worker.onmessage = e => { waiting.get(e.data.id)?.(e.data.buf); waiting.delete(e.data.id); }; }
   const x = canvas.getContext('2d'), { width: w, height: h } = canvas, data = x.getImageData(0, 0, w, h), id = ++count;
-  const buf = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, w, h, buf: data.data.buffer, r: Math.max(1, Math.round(w / 1100)) }, [data.data.buffer]); });
+  const buf = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, w, h, buf: data.data.buffer, r: Math.max(1, Math.round(across / 1100)) }, [data.data.buffer]); });
   if (still()) x.putImageData(new ImageData(new Uint8ClampedArray(buf), w, h), 0, 0);
 }
